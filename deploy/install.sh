@@ -76,6 +76,7 @@ if [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/pki/tls/certs/ca-b
 fi
 
 TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 chmod 0700 "$TMP_DIR"
 cd "$TMP_DIR"
 
@@ -95,7 +96,7 @@ if have openssl && have xxd && openssl version | grep -Eq 'OpenSSL (1\.1\.1|[3-9
   VERIFIED=0
   for KEY in $PUBKEYS; do
     printf '%s' "${ED25519_DER_PREFIX}${KEY}" | xxd -r -p >pub.der
-    if openssl pkeyutl -verify -pubin -inform DER -keyform DER -inkey pub.der -rawin -in SHA256SUMS -sigfile sig.bin >/dev/null 2>&1; then
+    if openssl pkeyutl -verify -pubin -keyform DER -inkey pub.der -rawin -in SHA256SUMS -sigfile sig.bin >/dev/null 2>&1; then
       VERIFIED=1
       break
     fi
@@ -106,4 +107,4 @@ fi
 mv "$ASSET" swatch
 chmod 0755 swatch
 
-exec "$TMP_DIR/swatch" install --verify-bootstrap "$TMP_DIR/SHA256SUMS" "$TMP_DIR/SHA256SUMS.sig" "$@"
+"$TMP_DIR/swatch" install --verify-bootstrap "$TMP_DIR/SHA256SUMS" "$TMP_DIR/SHA256SUMS.sig" "$@"

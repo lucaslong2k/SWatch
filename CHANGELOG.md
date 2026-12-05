@@ -20,3 +20,4 @@ Bản phát hành **1.0.0 GA** đầu tiên trên kênh `stable` cho Linux `glib
 - Xác minh thực nghiệm trên `1 CPU / 1 GB RAM` (`4×1080p` RTSP): nhàn rỗi `0,10% CPU` (`7,04` wakeup/s), ghi `4×1080p` `1,10% CPU` / `~44 MB RSS`, Luma Motion `+0,55% CPU`, khoảng hở ghi hình khi restart `p50 = 2,06 s` / `p95 = 3,79 s` (`0` phiên RTSP phụ).
 - Tích hợp `sd_notify` (`WatchdogSec=60`), tự phát hiện và khởi động lại camera kẹt ghi đĩa `> 3 phút` trên cả luồng `main`/`sub`, và triệt tiêu lỗi `MEDIA_ERR_4` khi xem lại video nhiều ngày trước.
 - Gỡ bỏ hoàn toàn giao diện TUI, mã/target Windows, nhánh WebRTC thử nghiệm `direct-experimental` và kịch bản gỡ cài đặt rời `deploy/uninstall.sh`.
+- Sửa cờ `-inform DER` thừa trên `openssl pkeyutl` trong `deploy/install.sh` và bổ sung `trap` tự dọn thư mục tạm sau khi cài đặt.

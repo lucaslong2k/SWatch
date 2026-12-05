@@ -1027,6 +1027,45 @@ fn release_packaging_six_root_docs_ci_and_three_arch_signed_bundle() {
     let sums_sig = fs::read_to_string(bundle.path().join("SHA256SUMS.sig")).unwrap();
     assert!(verify_ed25519_any_trusted(&sums_bytes, sums_sig.trim()));
 
+    let install_sh = fs::read_to_string(root.join("deploy/install.sh")).unwrap();
+    assert!(!install_sh.contains("-inform DER"));
+    assert!(install_sh.contains("openssl pkeyutl -verify -pubin -keyform DER"));
+    if std::process::Command::new("openssl")
+        .arg("version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        let pub_hex = derive_public_key_hex(TEST_PRIMARY_SEED_HEX).unwrap();
+        let pub_der = hex::decode(format!("302a300506032b6570032100{pub_hex}")).unwrap();
+        let sig_raw = hex::decode(sums_sig.trim()).unwrap();
+        let pub_path = bundle.path().join("pub.der");
+        let sig_bin_path = bundle.path().join("sig.bin");
+        fs::write(&pub_path, pub_der).unwrap();
+        fs::write(&sig_bin_path, sig_raw).unwrap();
+        let verify_out = std::process::Command::new("openssl")
+            .args([
+                "pkeyutl",
+                "-verify",
+                "-pubin",
+                "-keyform",
+                "DER",
+                "-inkey",
+                pub_path.to_str().unwrap(),
+                "-rawin",
+                "-in",
+                bundle.path().join("SHA256SUMS").to_str().unwrap(),
+                "-sigfile",
+                sig_bin_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            verify_out.status.success(),
+            "openssl pkeyutl failed: {}",
+            String::from_utf8_lossy(&verify_out.stderr)
+        );
+    }
+
     let manifest: UpdateManifestV2 = serde_json::from_str(
         &fs::read_to_string(bundle.path().join("latest-manifest.json")).unwrap(),
     )
