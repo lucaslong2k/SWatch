@@ -1,0 +1,74 @@
+[package]
+name = "swatch"
+version = "1.0.0"
+edition = "2024"
+description = "SWatch - Lightweight self-hosted NVR/VMS written in Rust"
+
+[lib]
+name = "swatch"
+path = "src/lib.rs"
+
+[[bin]]
+name = "swatch"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "signal", "process"] }
+axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
+tower-http = { version = "0.6", default-features = false, features = ["cors"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rust-embed = { version = "8", features = ["interpolate-folder-path"] }
+mime_guess = "2"
+argon2 = "0.5"
+aes-gcm = "0.10"
+jsonwebtoken = { version = "9", default-features = false }
+sha1 = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+hex = "0.4"
+retina = { version = "0.4", features = ["h265"] }
+bytes = "1"
+quick-xml = "0.37"
+socket2 = "0.5"
+http = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["native-tokio", "http1", "tls12", "ring"] }
+http-body-util = "0.1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-native-certs = "0.8"
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk", "component"] }
+tokio-util = { version = "0.7", features = ["io", "io-util"] }
+futures-util = "0.3"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "std"] }
+uuid = { version = "1", features = ["v4"] }
+portable-atomic = "1"
+ipnet = "2"
+libc = "0.2"
+url = "2"
+md-5 = "0.10"
+zune-jpeg = "0.4"
+jpeg-encoder = "0.6"
+ring = "0.17"
+
+[target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+tower = "0.5"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

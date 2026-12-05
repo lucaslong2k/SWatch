@@ -1,0 +1,13 @@
+services:
+  swatch:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: swatch-nvr
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      RUST_LOG: "info,swatch=info,retina=error"
+      SWATCH_DATA_DIR: "/var/lib/swatch"
+    volumes:
+      - /var/lib/swatch:/var/lib/swatch

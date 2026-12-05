@@ -1,0 +1,7 @@
+[Unit]
+Description=SWatch signed update applier
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/swatch update apply-staged --data-dir /var/lib/swatch

@@ -1,0 +1,28 @@
+[Unit]
+Description=SWatch Pure-Rust Lightweight NVR/VMS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=60
+User=swatch
+Group=swatch
+ExecStart=/usr/local/bin/swatch start --data-dir /var/lib/swatch
+WorkingDirectory=/var/lib/swatch
+Environment=RUST_LOG=info,swatch=info,retina=error
+Restart=always
+RestartSec=1
+RestartForceExitStatus=42
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=false
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

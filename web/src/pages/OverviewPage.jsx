@@ -1,0 +1,290 @@
+import { useEffect, useState } from 'preact/hooks';
+import { ArrowUpCircle, Download, RefreshCw, ShieldAlert } from 'lucide-preact';
+import { apiRequest } from '../utils/apiClient.js';
+import { formatBitrate, formatBytes, formatMbToGb } from '../utils/formatters.js';
+import { startVisibilityAwareInterval } from '../utils/pollingScheduler.js';
+import {
+  authUser,
+  locale,
+  overviewData,
+  pushToast,
+  refreshOverview,
+  showBackupModal,
+  t,
+  updateStatus,
+} from '../state/appStore.js';
+import { CircularGaugeCard } from '../components/CircularGaugeCard.jsx';
+import { StatusBadge } from '../components/StatusBadge.jsx';
+import { DiskSafetyBar } from '../components/DiskSafetyBar.jsx';
+
+export function OverviewPage() {
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+
+  const isAdmin = authUser.value?.user?.role === 'admin';
+
+  useEffect(() => {
+    return startVisibilityAwareInterval(refreshOverview, 5000, {
+      runImmediately: true,
+      refreshOnVisible: true,
+    });
+  }, []);
+
+  const upd = updateStatus.value;
+
+  const handleApplyUpdate = async () => {
+    setApplyingUpdate(true);
+    try {
+      const res = await apiRequest('/api/v1/system/update/apply', {
+        method: 'POST',
+        timeoutMs: 60_000,
+      });
+      updateStatus.value = res;
+      pushToast(`v${res?.latest_version || ''} — ${t.value('updateApplying')}`, 'info');
+    } catch (err) {
+      pushToast(err.message, 'error');
+    } finally {
+      setApplyingUpdate(false);
+    }
+  };
+
+  const handlePrune = async (volumeId) => {
+    try {
+      const res = await apiRequest(`/api/v1/storage/volumes/${volumeId}/prune`, { method: 'POST' });
+      pushToast(`Deleted ${res.deleted_segments} segments`, 'info');
+      await refreshOverview();
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  };
+
+  const data = overviewData.value;
+  const hw = data?.hardware;
+  const cameras = data?.cameras || [];
+  const volumes = data?.volumes || [];
+  const activeCams = cameras.filter((c) => c.status === 'recording' || c.status === 'online').length;
+
+  const cpuPct = data?.cpu_usage_pct ?? hw?.cpu_usage_pct ?? 0;
+  const load1m = data?.load_avg_1m ?? hw?.load_avg_1m ?? 0;
+  const processRssMb = data?.process_rss_mb ?? hw?.process_rss_mb ?? 0;
+  const ramUsedMb = hw?.ram_used_mb ?? Math.max(0, (hw?.ram_total_mb || 0) - (hw?.ram_free_mb || 0));
+  const ramUsedPct =
+    hw?.ram_used_pct ?? (hw ? Math.max(0, Math.min(100, 100 - hw.ram_free_pct)) : 0);
+
+  const storageTotalBytes =
+    data?.storage_total_bytes ?? volumes.reduce((acc, v) => acc + (v.total_bytes || 0), 0);
+  const storageUsedBytes =
+    data?.storage_used_bytes ??
+    volumes.reduce((acc, v) => acc + Math.max(0, (v.total_bytes || 0) - (v.free_bytes || 0)), 0);
+  const storageUsedPct =
+    data?.storage_used_pct ??
+    (storageTotalBytes > 0 ? (storageUsedBytes / storageTotalBytes) * 100 : 0);
+  const safetyFloorPct = volumes[0]?.min_free_percent ?? 10;
+
+  const totalBitrateBps =
+    (data?.total_bitrate_kbps ?? 0) * 1000 ||
+    cameras.reduce((acc, c) => acc + (c.runtime?.bitrate_bps || 0), 0);
+  const camOnlinePct = cameras.length > 0 ? (activeCams / cameras.length) * 100 : 100;
+
+  return (
+    <div class="space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="text-xl font-bold text-slate-900 dark:text-white">{t.value('overviewTitle')}</h1>
+          <p class="text-xs text-slate-500 dark:text-slate-400">{t.value('overviewSubtitle')}</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                showBackupModal.value = true;
+              }}
+              class="sm:hidden h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-brand-500 text-white cursor-pointer"
+            >
+              <Download class="w-3.5 h-3.5" />
+              <span>{t.value('backupRestoreBtn')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={refreshOverview}
+            class="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a15] cursor-pointer"
+          >
+            <RefreshCw class="w-3.5 h-3.5" />
+            <span>{t.value('refresh')}</span>
+          </button>
+        </div>
+      </div>
+
+      {isAdmin &&
+        upd &&
+        (upd.status === 'Rejected' ||
+          upd.status === 'RolledBack' ||
+          upd.state === 'rejected' ||
+          upd.state === 'rolled_back') && (
+          <div class="p-4 sm:p-5 rounded-2xl border border-rose-500/60 bg-rose-500/15 space-y-1.5 min-w-0">
+            <div class="flex flex-wrap items-center gap-2 text-sm font-bold text-rose-700 dark:text-rose-200">
+              <ShieldAlert class="w-4 h-4 shrink-0" />
+              <span class="break-words">
+                {upd.status === 'Rejected' || upd.state === 'rejected'
+                  ? t.value('updateRejectedBannerTitle')
+                  : t.value('updateRolledBackBannerTitle')}
+              </span>
+            </div>
+            {upd.last_error && (
+              <p class="text-xs text-rose-800 dark:text-rose-200 break-words">{upd.last_error}</p>
+            )}
+            <p class="text-xs text-rose-700/80 dark:text-rose-300/80">
+              {t.value('updateSecurityBannerHint')}
+            </p>
+          </div>
+        )}
+
+      {isAdmin &&
+        upd &&
+        (upd.state === 'awaiting_confirmation' ||
+          upd.status === 'MajorAvailableManualOnly' ||
+          upd.state === 'docker_manual') && (
+        <div class="p-4 sm:p-5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+          <div class="space-y-1 min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2 text-sm font-bold text-emerald-800 dark:text-emerald-200">
+              <ArrowUpCircle class="w-4 h-4 shrink-0" />
+              <span class="break-words">
+                {upd.state === 'docker_manual'
+                  ? t.value('updateDockerBannerTitle')
+                  : upd.status === 'MajorAvailableManualOnly'
+                    ? t.value('updateMajorBannerTitle')
+                    : t.value('updateAwaitingBannerTitle')}
+                {`: v${upd.current_version} → v${upd.latest_version}`}
+              </span>
+              {upd.update_type && (
+                <span class="px-2 py-0.5 rounded-full text-[10px] uppercase bg-emerald-600/20 border border-emerald-500/30">
+                  {upd.update_type}
+                </span>
+              )}
+            </div>
+            {upd.has_db_migration && (
+              <div class="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                {t.value('updateMigrationWarning')}
+              </div>
+            )}
+            <p class="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-line break-words">
+              {(locale.value === 'en'
+                ? upd.changelog_en || upd.changelog_vi
+                : upd.changelog_vi || upd.changelog_en) || '—'}
+            </p>
+            {upd.state === 'docker_manual' && (
+              <code class="block text-[11px] font-mono px-2.5 py-1.5 rounded-lg bg-black/20 break-all overflow-x-auto max-w-full">
+                {t.value('updateDockerCmdHint')}
+              </code>
+            )}
+          </div>
+          {(upd.state === 'awaiting_confirmation' ||
+            upd.status === 'MajorAvailableManualOnly') && (
+            <button
+              type="button"
+              disabled={applyingUpdate}
+              onClick={handleApplyUpdate}
+              class="w-full sm:w-auto h-9 inline-flex items-center justify-center px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 shrink-0 cursor-pointer"
+            >
+              {applyingUpdate ? t.value('updateApplying') : t.value('updateConfirmApplyBtn')}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <CircularGaugeCard
+          title={t.value('cpuLoadTitle')}
+          percent={cpuPct}
+          centerLabel={`${cpuPct.toFixed(1)}%`}
+          centerSublabel="CPU"
+          subtitle={
+            hw
+              ? `${hw.cpu_cores} Core / Cap ${hw.worker_concurrency_cap} • ${hw.host_arch} • Load ${load1m.toFixed(2)}`
+              : '—'
+          }
+          badge={t.value('liveUpdating5s')}
+        />
+
+        <CircularGaugeCard
+          title={t.value('ramUsageTitle')}
+          percent={ramUsedPct}
+          centerLabel={`${ramUsedPct.toFixed(1)}%`}
+          centerSublabel="RAM"
+          subtitle={hw ? `${formatMbToGb(ramUsedMb)} / ${formatMbToGb(hw.ram_total_mb)}` : '—'}
+          badge={`SWatch: ${processRssMb.toFixed(1)} MB`}
+        />
+
+        <CircularGaugeCard
+          title={t.value('storageUsageTitle')}
+          percent={storageUsedPct}
+          centerLabel={`${storageUsedPct.toFixed(1)}%`}
+          centerSublabel="Disk"
+          subtitle={
+            storageTotalBytes > 0
+              ? `${formatBytes(storageUsedBytes)} / ${formatBytes(storageTotalBytes)}`
+              : '—'
+          }
+          badge={`${t.value('safetyFloorLabel')}: ${safetyFloorPct}%`}
+        />
+
+        <CircularGaugeCard
+          title={t.value('camerasRecordingTitle')}
+          percent={camOnlinePct}
+          colorMode="camera"
+          centerLabel={`${activeCams}/${cameras.length}`}
+          centerSublabel="Live"
+          subtitle={formatBitrate(totalBitrateBps)}
+          badge={`${data ? data.total_segments : 0} ${t.value('segmentsCountLabel')}`}
+        />
+      </div>
+
+      <div class="p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-3">
+        <h2 class="font-bold text-sm text-slate-900 dark:text-white">{t.value('camerasOnline')}</h2>
+        {cameras.length === 0 ? (
+          <div class="text-xs text-slate-500 py-4">{t.value('noCameras')}</div>
+        ) : (
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {cameras.map((cam) => (
+              <div
+                key={cam.id}
+                class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
+              >
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="font-semibold text-sm truncate">{cam.name}</span>
+                    <StatusBadge status={cam.status} />
+                  </div>
+                  <div class="text-xs text-slate-500 truncate mt-0.5">
+                    {cam.ip_address} • {cam.brand} •{' '}
+                    {cam.runtime?.video_codec ? cam.runtime.video_codec.toUpperCase() : '—'}{' '}
+                    {cam.runtime?.audio_codec ? `+ ${cam.runtime.audio_codec.toUpperCase()} ` : ''}
+                    {cam.runtime?.width ? `${cam.runtime.width}x${cam.runtime.height}` : ''}
+                  </div>
+                </div>
+                <div class="text-right shrink-0">
+                  <div class="text-xs font-semibold text-brand-600 dark:text-brand-400">
+                    {formatBitrate(cam.runtime?.bitrate_bps || 0)}
+                  </div>
+                  <div class="text-[11px] text-slate-400">{cam.record_mode}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div class="p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-3">
+        <h2 class="font-bold text-sm text-slate-900 dark:text-white">
+          {t.value('storageVolumesTitle')}
+        </h2>
+        <div class="space-y-3">
+          {volumes.map((vol) => (
+            <DiskSafetyBar key={vol.id} volume={vol} onPrune={handlePrune} isAdmin={isAdmin} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

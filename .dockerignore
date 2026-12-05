@@ -1,0 +1,46 @@
+# Build & VCS artifacts
+target/
+dist/
+.git/
+.github/
+.specify/
+specs/
+tests/
+
+# Runtime data & local recordings
+data/
+recordings/
+tmp-*/
+*.db
+*.db-wal
+*.db-shm
+*.mp4
+*.m4s
+*.log
+*.log.*
+*.pid
+.swatch_volume_meta
+
+# Secrets & IDE
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Frontend & Python caches
+web/node_modules/
+web/dist/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+.swatch.daemon.lock
+swatch-lifecycle.lock
+staged/
+backups/
+.swatch_backups/
+.env

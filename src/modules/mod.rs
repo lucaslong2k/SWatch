@@ -1,0 +1,15 @@
+pub mod auth;
+pub mod cameras;
+pub mod discovery;
+pub mod embedded_ui;
+pub mod events;
+pub mod hardware;
+pub mod ingest;
+pub mod notifications;
+pub mod openapi_controller;
+pub mod playback;
+pub mod plugins;
+pub mod storage;
+pub mod streaming;
+pub mod system;
+pub mod zones;

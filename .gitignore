@@ -1,0 +1,51 @@
+# Rust build artifacts
+/target/
+/swatch-linux-*
+/swatch-windows-*
+**/*.rs.bk
+*.rlib
+*.prof*
+
+# Python sidecar artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Runtime data, SQLite databases & media recordings
+/data/
+/recordings/
+/tmp-*/
+*.db
+*.db-wal
+*.db-shm
+*.mp4
+*.pid
+.swatch_volume_meta
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Logs, temp & editor files
+*.log
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Frontend dependencies & build output
+web/node_modules/
+web/dist/*
+!web/dist/.keep
+/dist/
+
+# Runtime lock & staged update artifacts
+.swatch.daemon.lock
+swatch-lifecycle.lock
+/staged/
+/backups/
+.swatch_backups/

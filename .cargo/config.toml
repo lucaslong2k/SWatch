@@ -1,0 +1,7 @@
+[build]
+rustflags = [
+  "--remap-path-prefix=/home/ubuntu/rust/swatch/swatch-core=/swatch",
+  "--remap-path-prefix=/home/ubuntu/.cargo/registry/src=/cargo/registry",
+  "--remap-path-prefix=/home/ubuntu/.rustup/toolchains=/rustup/toolchains",
+  "--remap-path-prefix=/home/ubuntu=/build",
+]

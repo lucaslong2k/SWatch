@@ -1,0 +1,1 @@
+ALTER TABLE cameras ADD COLUMN onvif_events_enabled INTEGER NOT NULL DEFAULT 0;

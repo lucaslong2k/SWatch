@@ -1,0 +1,9 @@
+[Unit]
+Description=SWatch staged update trigger
+
+[Path]
+PathExists=/var/lib/swatch/staged/apply-trigger.json
+Unit=swatch-apply.service
+
+[Install]
+WantedBy=multi-user.target

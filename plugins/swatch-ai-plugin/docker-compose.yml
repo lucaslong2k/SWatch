@@ -1,0 +1,13 @@
+services:
+  swatch-ai-plugin:
+    build: .
+    container_name: swatch-ai-plugin
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      SWATCH_AI_HOST: "0.0.0.0"
+      SWATCH_AI_PORT: "8000"
+      SWATCH_AI_MOCK: "1"
+    volumes:
+      - ./models:/app/models:ro
