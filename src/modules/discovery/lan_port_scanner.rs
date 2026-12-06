@@ -10,7 +10,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 
-use crate::utils::ssrf_guard::{is_probe_ipv4_safe, is_rfc1918_private_ipv4};
+use crate::utils::ssrf_guard::{
+    format_url_host, is_probe_ip_safe, is_probe_ipv4_safe, is_rfc1918_private_ipv4,
+};
 
 /// Common IP camera ports including Tapo (2020) and Yoosee (5000).
 pub const CAMERA_SCAN_PORTS: &[u16] = &[
@@ -18,6 +20,12 @@ pub const CAMERA_SCAN_PORTS: &[u16] = &[
 ];
 
 const SCAN_CONCURRENCY: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanHostTarget {
+    pub display_host: String,
+    pub ip: IpAddr,
+}
 
 #[derive(Debug, Clone)]
 pub struct LanScanHostResult {
@@ -345,21 +353,29 @@ pub fn detect_auto_lan_ips(arp: &HashMap<String, (String, Option<String>)>) -> V
     collect_auto_lan_ips_from_candidates(&candidates, arp)
 }
 
-async fn check_tcp_port(ip: Ipv4Addr, port: u16, timeout: Duration) -> bool {
-    let addr = SocketAddr::new(IpAddr::V4(ip), port);
+async fn check_tcp_port(ip: IpAddr, port: u16, timeout: Duration) -> bool {
+    let addr = SocketAddr::new(ip, port);
     tokio::time::timeout(timeout, TcpStream::connect(addr))
         .await
         .map(|r| r.is_ok())
         .unwrap_or(false)
 }
 
-async fn grab_rtsp_options_banner(ip: Ipv4Addr, port: u16, timeout: Duration) -> Option<String> {
-    let addr = SocketAddr::new(IpAddr::V4(ip), port);
+async fn grab_rtsp_options_banner(
+    display_host: &str,
+    ip: IpAddr,
+    port: u16,
+    timeout: Duration,
+) -> Option<String> {
+    let addr = SocketAddr::new(ip, port);
     let mut stream = tokio::time::timeout(timeout, TcpStream::connect(addr))
         .await
         .ok()?
         .ok()?;
-    let req = format!("OPTIONS rtsp://{ip}:{port}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: SWatch/1.0\r\n\r\n");
+    let url_host = format_url_host(display_host);
+    let req = format!(
+        "OPTIONS rtsp://{url_host}:{port}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: SWatch/1.0\r\n\r\n"
+    );
     let _ = tokio::time::timeout(timeout, stream.write_all(req.as_bytes())).await;
     let mut buf = [0u8; 1024];
     let n = tokio::time::timeout(timeout, stream.read(&mut buf))
@@ -376,13 +392,19 @@ async fn grab_rtsp_options_banner(ip: Ipv4Addr, port: u16, timeout: Duration) ->
     None
 }
 
-async fn grab_http_server_banner(ip: Ipv4Addr, port: u16, timeout: Duration) -> Option<String> {
-    let addr = SocketAddr::new(IpAddr::V4(ip), port);
+async fn grab_http_server_banner(
+    display_host: &str,
+    ip: IpAddr,
+    port: u16,
+    timeout: Duration,
+) -> Option<String> {
+    let addr = SocketAddr::new(ip, port);
     let mut stream = tokio::time::timeout(timeout, TcpStream::connect(addr))
         .await
         .ok()?
         .ok()?;
-    let req = format!("GET / HTTP/1.0\r\nHost: {ip}\r\nConnection: close\r\n\r\n");
+    let url_host = format_url_host(display_host);
+    let req = format!("GET / HTTP/1.0\r\nHost: {url_host}\r\nConnection: close\r\n\r\n");
     let _ = tokio::time::timeout(timeout, stream.write_all(req.as_bytes())).await;
     let mut buf = [0u8; 1024];
     let n = tokio::time::timeout(timeout, stream.read(&mut buf))
@@ -399,28 +421,32 @@ async fn grab_http_server_banner(ip: Ipv4Addr, port: u16, timeout: Duration) -> 
     None
 }
 
-/// Scans candidate IPs across `CAMERA_SCAN_PORTS` bounded by `Semaphore(64)`.
-pub async fn scan_lan_hosts(
-    targets: Vec<Ipv4Addr>,
+/// Scans dual-stack candidate host targets across `CAMERA_SCAN_PORTS` bounded by `Semaphore(64)`,
+/// preserving each target's original `display_host` in `LanScanHostResult.ip`.
+pub async fn scan_host_targets(
+    targets: Vec<ScanHostTarget>,
     arp: &HashMap<String, (String, Option<String>)>,
     per_dial_timeout: Duration,
 ) -> Vec<LanScanHostResult> {
     let sem = Arc::new(Semaphore::new(SCAN_CONCURRENCY));
     let mut handles = Vec::with_capacity(targets.len());
 
-    for ip in targets {
-        if !is_probe_ipv4_safe(ip) {
+    for target in targets {
+        if !is_probe_ip_safe(target.ip) {
             continue;
         }
         let sem_clone = sem.clone();
-        let arp_entry = arp.get(&ip.to_string()).cloned();
+        let arp_entry = arp
+            .get(&target.ip.to_string())
+            .or_else(|| arp.get(&target.display_host))
+            .cloned();
         handles.push(tokio::spawn(async move {
             let Ok(_permit) = sem_clone.acquire_owned().await else {
                 return None;
             };
             let mut open_ports = Vec::new();
             for &port in CAMERA_SCAN_PORTS {
-                if check_tcp_port(ip, port, per_dial_timeout).await {
+                if check_tcp_port(target.ip, port, per_dial_timeout).await {
                     open_ports.push(port);
                 }
             }
@@ -436,12 +462,18 @@ pub async fn scan_lan_hosts(
 
             let mut banner = None;
             if let Some(rp) = rtsp_port {
-                banner = grab_rtsp_options_banner(ip, rp, per_dial_timeout).await;
+                banner =
+                    grab_rtsp_options_banner(&target.display_host, target.ip, rp, per_dial_timeout)
+                        .await;
             }
             if banner.is_none()
-                && let Some(hp) = [80u16, 8080, 8000].into_iter().find(|p| open_ports.contains(p))
+                && let Some(hp) = [80u16, 8080, 8000]
+                    .into_iter()
+                    .find(|p| open_ports.contains(p))
             {
-                banner = grab_http_server_banner(ip, hp, per_dial_timeout).await;
+                banner =
+                    grab_http_server_banner(&target.display_host, target.ip, hp, per_dial_timeout)
+                        .await;
             }
 
             let (mac, mut brand_hint) = arp_entry
@@ -454,7 +486,7 @@ pub async fn scan_lan_hosts(
             }
 
             Some(LanScanHostResult {
-                ip: ip.to_string(),
+                ip: target.display_host,
                 mac,
                 brand_hint,
                 open_ports,
@@ -472,4 +504,20 @@ pub async fn scan_lan_hosts(
         }
     }
     out
+}
+
+/// Scans candidate IPv4 addresses across `CAMERA_SCAN_PORTS` bounded by `Semaphore(64)`.
+pub async fn scan_lan_hosts(
+    targets: Vec<Ipv4Addr>,
+    arp: &HashMap<String, (String, Option<String>)>,
+    per_dial_timeout: Duration,
+) -> Vec<LanScanHostResult> {
+    let host_targets = targets
+        .into_iter()
+        .map(|ip| ScanHostTarget {
+            display_host: ip.to_string(),
+            ip: IpAddr::V4(ip),
+        })
+        .collect();
+    scan_host_targets(host_targets, arp, per_dial_timeout).await
 }

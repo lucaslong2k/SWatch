@@ -11,6 +11,7 @@ import {
 import { apiRequest } from '../utils/apiClient.js';
 import { pluginsList, pushToast, refreshPlugins, t } from '../state/appStore.js';
 import { PluginModal } from '../components/PluginModal.jsx';
+import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
 
 const STATUS_BADGE = {
   online: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
@@ -23,6 +24,8 @@ export function PluginsPage() {
   const [loading, setLoading] = useState(true);
   const [modalPlugin, setModalPlugin] = useState(null); // null | 'new' | obj
   const [testingId, setTestingId] = useState(null);
+  const [confirmDeletePlugin, setConfirmDeletePlugin] = useState(null);
+  const [deletingPlugin, setDeletingPlugin] = useState(false);
 
   const loadPlugins = async () => {
     setLoading(true);
@@ -64,12 +67,16 @@ export function PluginsPage() {
   };
 
   const handleDelete = async (plugin) => {
+    setDeletingPlugin(true);
     try {
       await apiRequest(`/api/v1/plugins/${plugin.id}`, { method: 'DELETE' });
-      pushToast('OK', 'info');
+      setConfirmDeletePlugin(null);
+      pushToast(t.value('pluginDeletedToast'), 'info');
       await refreshPlugins();
     } catch (err) {
       pushToast(err.message, 'error');
+    } finally {
+      setDeletingPlugin(false);
     }
   };
 
@@ -116,7 +123,7 @@ export function PluginsPage() {
       </div>
 
       {loading && items.length === 0 ? (
-        <div class="p-8 text-center text-sm text-slate-500">Loading...</div>
+        <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
       ) : items.length === 0 ? (
         <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
           {t.value('noPluginsYet')}
@@ -213,15 +220,15 @@ export function PluginsPage() {
                     class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
                   >
                     <Edit3 class="w-3.5 h-3.5" />
-                    <span>{t.value('editCameraBtn')}</span>
+                    <span>{t.value('editBtn')}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDelete(p)}
+                    onClick={() => setConfirmDeletePlugin(p)}
                     class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                   >
                     <Trash2 class="w-3.5 h-3.5" />
-                    <span>{t.value('deleteCam')}</span>
+                    <span>{t.value('deleteBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -240,6 +247,19 @@ export function PluginsPage() {
           }}
         />
       )}
+
+      <ConfirmActionModal
+        open={Boolean(confirmDeletePlugin)}
+        title={t.value('confirmDeletePluginTitle')}
+        message={t.value('confirmDeletePluginMsg')}
+        itemLabel={confirmDeletePlugin?.name || ''}
+        confirmLabel={t.value('deleteBtn')}
+        cancelLabel={t.value('cancel')}
+        tone="danger"
+        busy={deletingPlugin}
+        onCancel={() => setConfirmDeletePlugin(null)}
+        onConfirm={() => confirmDeletePlugin && handleDelete(confirmDeletePlugin)}
+      />
     </div>
   );
 }

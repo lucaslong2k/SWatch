@@ -77,7 +77,7 @@ export function ZonePolygonEditor({ camera, onClose }) {
       });
       setName('');
       setDraftPoints([]);
-      pushToast('OK', 'info');
+      pushToast(t.value('savedSuccessToast'), 'info');
       await loadZones();
     } catch (err) {
       pushToast(err.message, 'error');

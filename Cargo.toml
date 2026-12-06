@@ -1,6 +1,6 @@
 [package]
 name = "swatch"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "SWatch - Lightweight self-hosted NVR/VMS written in Rust"
 

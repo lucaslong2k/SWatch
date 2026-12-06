@@ -104,7 +104,7 @@ export function EventsPage() {
         method: 'POST',
         body: { is_pinned: nextPinned },
       });
-      pushToast(nextPinned ? t('pinnedSuccess') : 'OK', 'success');
+      pushToast(nextPinned ? t('pinnedSuccess') : t('unpinnedSuccessToast'), 'success');
       setEvents((prev) =>
         prev.map((ev) => (ev.id === evObj.id ? { ...ev, is_pinned: nextPinned } : ev)),
       );
@@ -131,7 +131,7 @@ export function EventsPage() {
             : ev,
         ),
       );
-      pushToast(res?.offsite_object_key || 'Cloud Sync OK', 'info');
+      pushToast(res?.offsite_object_key || t('offsiteSynced'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
     } finally {
@@ -229,7 +229,7 @@ export function EventsPage() {
       </div>
 
       {loading ? (
-        <div class="p-8 text-center text-sm text-slate-500">Loading...</div>
+        <div class="p-8 text-center text-sm text-slate-500">{t('loadingLabel')}</div>
       ) : events.length === 0 ? (
         <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
           {t('noEventsYet')}
@@ -293,7 +293,7 @@ export function EventsPage() {
                     </button>
                   )}
 
-                  {ev.offsite_sync_status !== 'synced' && (
+                  {ev.offsite_sync_status === 'failed' && (
                     <button
                       type="button"
                       disabled={retryingId === ev.id}

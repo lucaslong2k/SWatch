@@ -18,6 +18,7 @@ use swatch::modules::cameras::onvif_event_listener::{
     EventDedupState, parse_pull_messages_notifications, parse_pull_point_address,
     process_incoming_camera_event, sanitise_topic,
 };
+use swatch::utils::ssrf_guard::is_probe_ipv4_safe;
 
 #[test]
 fn pullpoint_soap_parser_sanitizes_topic_and_deduplicates_events() {
@@ -362,8 +363,7 @@ fn find_non_loopback_ipv4() -> Option<String> {
     let _ = sock.connect("192.168.1.1:80");
     if let Ok(addr) = sock.local_addr()
         && let std::net::IpAddr::V4(v4) = addr.ip()
-        && !v4.is_loopback()
-        && !v4.is_unspecified()
+        && is_probe_ipv4_safe(v4)
     {
         return Some(v4.to_string());
     }

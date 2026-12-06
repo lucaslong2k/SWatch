@@ -938,33 +938,31 @@ async fn parallel_camera_shutdown_health_endpoint_and_cli_schedule_work() {
 }
 
 #[test]
-fn release_packaging_six_root_docs_ci_and_three_arch_signed_bundle() {
+fn release_packaging_public_root_docs_ci_and_three_arch_signed_bundle() {
     install_trusted_test_pubkeys();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
-    for doc in [
-        "README.md",
-        "LICENSE",
-        "SECURITY.md",
-        "CHANGELOG.md",
-        "SYSTEM_DEPS.md",
-        "SWATCH-ROADMAP.md",
-    ] {
+    for doc in ["README.md", "LICENSE", "SECURITY.md", "CHANGELOG.md"] {
         let path = root.join(doc);
         let content = fs::read_to_string(&path).unwrap_or_else(|e| panic!("missing {doc}: {e}"));
         assert!(
             !content.trim().is_empty(),
-            "root documentation file must be non-empty: {doc}"
+            "public root documentation file must be non-empty: {doc}"
         );
     }
+
+    let security = fs::read_to_string(root.join("SECURITY.md")).unwrap();
+    let security_low = security.to_ascii_lowercase();
+    assert!(!security_low.contains("beta"), "SECURITY.md must not reference beta");
+    assert!(!security.contains("< 1.0.0"), "SECURITY.md must not reference < 1.0.0");
 
     let readme = fs::read_to_string(root.join("README.md")).unwrap();
     assert!(!readme.contains("ratatui"));
     assert!(!readme.contains("swatch-windows-x86_64.exe"));
-    assert!(readme.contains("1.0.0"));
+    assert!(readme.contains("1.0.1"));
 
     let changelog = fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
-    assert!(changelog.contains("## [1.0.0]"));
+    assert!(changelog.contains("## [1.0.1]"));
 
     let workflow = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
     assert!(!workflow.contains("build-windows"));
@@ -975,10 +973,10 @@ fn release_packaging_six_root_docs_ci_and_three_arch_signed_bundle() {
     assert!(workflow.contains("release-sign"));
     assert!(workflow.contains("SWATCH_RELEASE_SIGNING_KEY_HEX"));
 
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.0.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.0.1");
     let pkg_json: Value =
         serde_json::from_str(&fs::read_to_string(root.join("web/package.json")).unwrap()).unwrap();
-    assert_eq!(pkg_json["version"], "1.0.0");
+    assert_eq!(pkg_json["version"], "1.0.1");
 
     let bundle = TempDir::new().unwrap();
     for arch in REQUIRED_ARCH_KEYS {
@@ -995,19 +993,19 @@ fn release_packaging_six_root_docs_ci_and_three_arch_signed_bundle() {
         "--binaries-dir".to_string(),
         bundle.path().to_string_lossy().to_string(),
         "--version".to_string(),
-        "1.0.0".to_string(),
+        "1.0.1".to_string(),
         "--base-url".to_string(),
-        "https://github.com/lucaslong24/SWatch/releases/download/v1.0.0".to_string(),
+        "https://github.com/lucaslong24/SWatch/releases/download/v1.0.1".to_string(),
         "--changelog-vi".to_string(),
-        "SWatch 1.0.0 GA".to_string(),
+        "SWatch 1.0.1".to_string(),
         "--changelog-en".to_string(),
-        "SWatch 1.0.0 GA".to_string(),
+        "SWatch 1.0.1".to_string(),
         "--output-dir".to_string(),
         bundle.path().to_string_lossy().to_string(),
     ];
     let out_raw = run_release_sign_command(&args, true).unwrap();
     let out_json: Value = serde_json::from_str(&out_raw).unwrap();
-    assert_eq!(out_json["version"], "1.0.0");
+    assert_eq!(out_json["version"], "1.0.1");
     assert_eq!(out_json["assets_count"], 3);
 
     for expected in [

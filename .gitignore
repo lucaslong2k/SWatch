@@ -49,3 +49,11 @@ swatch-lifecycle.lock
 /staged/
 /backups/
 .swatch_backups/
+
+# Local spec-driven workflow & internal ops docs (kept on local disk only)
+.agent/
+.agents/
+.specify/
+specs/
+SWATCH-ROADMAP.md
+SYSTEM_DEPS.md

@@ -1,8 +1,12 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { X, ArrowLeft, PlugZap, AlertCircle } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
+import {
+  classifyCameraTargetInput,
+  parseRtspConnectionTarget,
+} from '../utils/targetClassifier.js';
 import { isValidIpOrHost, isValidRtspUrl } from '../utils/validators.js';
-import { pushToast, t } from '../state/appStore.js';
+import { overviewData, pushToast, refreshOverview, t } from '../state/appStore.js';
 import { CameraWizardStep1Scan } from './CameraWizardStep1Scan.jsx';
 import { CameraWizardAdvancedFields } from './CameraWizardAdvancedFields.jsx';
 
@@ -15,20 +19,6 @@ function isAuthFailureMessage(msg) {
     lower.includes('mật khẩu') ||
     lower.includes('invalid credentials')
   );
-}
-
-function parseDirectRtsp(rawUrl) {
-  try {
-    const u = new URL(rawUrl.trim());
-    return {
-      host: u.hostname || '',
-      port: u.port || '554',
-      username: u.username ? decodeURIComponent(u.username) : '',
-      password: u.password ? decodeURIComponent(u.password) : '',
-    };
-  } catch {
-    return null;
-  }
 }
 
 export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
@@ -76,24 +66,21 @@ export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
   const [probing, setProbing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleScan = async () => {
-    setStep1Error('');
-    setScanning(true);
-    try {
-      const data = await apiRequest('/api/v1/discovery/scan', {
-        method: 'POST',
-        body: { target: scanTarget.trim() || 'auto' },
-        timeoutMs: 30_000,
-      });
-      setDevices(data.devices || []);
-      setScannedOnce(true);
-    } catch (err) {
-      setStep1Error(err.message);
-      pushToast(err.message, 'error');
-    } finally {
-      setScanning(false);
+  useEffect(() => {
+    if (!overviewData.value) {
+      refreshOverview();
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !submitting && !scanning) {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [submitting, scanning, onClose]);
 
   const enterStep2WithLanTarget = (targetIp, dev = null) => {
     setIp(targetIp);
@@ -114,35 +101,20 @@ export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
     setStep(2);
   };
 
-  const handleContinueDirectIp = () => {
-    const clean = scanTarget.trim();
-    if (!isValidIpOrHost(clean)) {
-      setStep1Error(t.value('wizardInvalidIpHint'));
-      return;
-    }
-    setStep1Error('');
-    enterStep2WithLanTarget(clean, null);
-  };
-
-  const handleContinueDirectRtsp = () => {
-    const trimmed = directRtspInput.trim();
-    if (!isValidRtspUrl(trimmed)) {
-      setStep1Error(t.value('wizardInvalidRtspHint'));
-      return;
-    }
-    const parsed = parseDirectRtsp(trimmed);
-    const host = parsed?.host || '';
-    if (!isValidIpOrHost(host)) {
+  const handleContinueDirectRtsp = (rawOverride) => {
+    const candidate = typeof rawOverride === 'string' ? rawOverride : directRtspInput;
+    const parsed = parseRtspConnectionTarget(candidate);
+    if (!parsed) {
       setStep1Error(t.value('wizardInvalidRtspHint'));
       return;
     }
     setStep1Error('');
-    setIp(host);
-    setRtspPort(parsed?.port || '554');
-    if (parsed?.username) setCamUser(parsed.username);
-    if (parsed?.password) setCamPass(parsed.password);
-    setName(`Camera ${host}`);
-    setMainRtspUrl(trimmed);
+    setIp(parsed.host);
+    setRtspPort(parsed.port || '554');
+    if (parsed.username) setCamUser(parsed.username);
+    if (parsed.password) setCamPass(parsed.password);
+    setName(`Camera ${parsed.host}`);
+    setMainRtspUrl(parsed.url);
     setSubRtspUrl('');
     setSnapshotUrl('');
     setOnvifPort('');
@@ -155,6 +127,48 @@ export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
     setManualFallbackNotice('');
     setShowAdvanced(false);
     setStep(2);
+  };
+
+  const handleScan = async () => {
+    const classification = classifyCameraTargetInput(scanTarget);
+    if (classification.kind === 'rtsp_url') {
+      handleContinueDirectRtsp(scanTarget);
+      return;
+    }
+    if (classification.kind === 'invalid') {
+      setStep1Error(t.value(classification.reasonKey));
+      return;
+    }
+    setStep1Error('');
+    setScanning(true);
+    try {
+      const targetPayload =
+        classification.kind === 'single_host'
+          ? classification.host
+          : scanTarget.trim() || 'auto';
+      const data = await apiRequest('/api/v1/discovery/scan', {
+        method: 'POST',
+        body: { target: targetPayload },
+        timeoutMs: 30_000,
+      });
+      setDevices(data.devices || []);
+      setScannedOnce(true);
+    } catch (err) {
+      setStep1Error(err.message);
+      pushToast(err.message, 'error');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleContinueDirectIp = () => {
+    const classification = classifyCameraTargetInput(scanTarget);
+    if (classification.kind !== 'single_host') {
+      setStep1Error(t.value('wizardInvalidIpHint'));
+      return;
+    }
+    setStep1Error('');
+    enterStep2WithLanTarget(classification.host, null);
   };
 
   const runProbeRequest = async () => {
@@ -319,7 +333,7 @@ export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
           has_two_way_audio: hasTwoWayAudio,
         },
       });
-      pushToast('Đã thêm camera thành công', 'info');
+      pushToast(t.value('cameraAddedToast'), 'info');
       onCreated();
     } catch (err) {
       pushToast(err.message, 'error');
@@ -359,11 +373,19 @@ export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
 
   return (
     <div class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
-      <div class="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden min-w-0">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wizard-modal-title"
+        class="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden min-w-0"
+      >
         {/* Header */}
         <div class="flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div class="min-w-0">
-            <h3 class="font-bold text-base text-slate-900 dark:text-white truncate">
+            <h3
+              id="wizard-modal-title"
+              class="font-bold text-base text-slate-900 dark:text-white truncate"
+            >
               {t.value('wizardTitle')}
             </h3>
             <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs">

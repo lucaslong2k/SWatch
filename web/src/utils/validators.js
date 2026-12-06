@@ -1,3 +1,5 @@
+import { isValidHostnameOrIp } from './targetClassifier.js';
+
 export function isValidRtspUrl(url) {
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim().toLowerCase();
@@ -5,9 +7,7 @@ export function isValidRtspUrl(url) {
 }
 
 export function isValidIpOrHost(host) {
-  if (!host || typeof host !== 'string') return false;
-  const clean = host.trim();
-  return clean.length >= 2 && !/\s/.test(clean);
+  return isValidHostnameOrIp(host);
 }
 
 export function isValidHhmmRange(range) {

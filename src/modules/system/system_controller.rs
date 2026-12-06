@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -24,6 +26,7 @@ use crate::modules::cameras::camera_service::{
 };
 use crate::modules::storage::storage_controller::{StorageVolumeDto, list_volumes_with_health};
 use crate::utils::api_response::{ApiResponse, ApiResult, AppError};
+use crate::utils::executable_finder::find_in_path;
 use crate::utils::time_formatter::unix_now_ms;
 
 use super::updater_service::{
@@ -68,6 +71,14 @@ pub struct SystemOverviewDto {
     pub total_segments: i64,
     pub recovered_segments: i64,
     pub go2rtc_whep_available: bool,
+    pub ffmpeg_available: bool,
+    pub offsite_s3_enabled: bool,
+}
+
+static FFMPEG_AVAILABLE_CACHE: OnceLock<bool> = OnceLock::new();
+
+fn is_ffmpeg_available() -> bool {
+    *FFMPEG_AVAILABLE_CACHE.get_or_init(|| find_in_path("ffmpeg").is_some())
 }
 
 #[derive(Debug, Deserialize)]
@@ -201,16 +212,22 @@ pub async fn handle_overview(
     let hardware = HardwareProfile::cached();
     let cameras = list_cameras(&state, &user).await?;
     let volumes = list_volumes_with_health(&state)?;
-    let (total_segments, recovered_segments): (i64, i64) = state.pool.read(|conn| {
-        let total: i64 =
-            conn.query_row("SELECT COUNT(*) FROM recording_segments", [], |r| r.get(0))?;
-        let rec: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM recording_segments WHERE status = 'recovered'",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok((total, rec))
-    })?;
+    let (total_segments, recovered_segments, offsite_s3_enabled): (i64, i64, bool) =
+        state.pool.read(|conn| {
+            let total: i64 =
+                conn.query_row("SELECT COUNT(*) FROM recording_segments", [], |r| r.get(0))?;
+            let rec: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM recording_segments WHERE status = 'recovered'",
+                [],
+                |r| r.get(0),
+            )?;
+            let s3_enabled: i64 = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM plugins WHERE plugin_type = 's3_offsite' AND enabled = 1)",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((total, rec, s3_enabled == 1))
+        })?;
 
     let total_bitrate_kbps: u64 = cameras
         .iter()
@@ -251,6 +268,8 @@ pub async fn handle_overview(
             total_segments,
             recovered_segments,
             go2rtc_whep_available,
+            ffmpeg_available: is_ffmpeg_available(),
+            offsite_s3_enabled,
         },
         "OK",
     ))

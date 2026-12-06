@@ -160,7 +160,7 @@ export function PluginModal({ plugin, onSaved, onClose }) {
           body: { ...payload, plugin_type: pluginType },
         });
       }
-      pushToast('OK', 'info');
+      pushToast(t.value('savedSuccessToast'), 'info');
       onSaved();
     } catch (err) {
       pushToast(err.message, 'error');

@@ -1,13 +1,6 @@
 import { Radar, Link2, ArrowRight, AlertCircle } from 'lucide-preact';
-import { isValidIpOrHost } from '../utils/validators.js';
+import { classifyCameraTargetInput } from '../utils/targetClassifier.js';
 import { t } from '../state/appStore.js';
-
-function isSingleIpCandidate(raw) {
-  const clean = (raw || '').trim();
-  if (!clean || clean.toLowerCase() === 'auto') return false;
-  if (clean.includes(',') || clean.includes('/') || clean.includes('-')) return false;
-  return isValidIpOrHost(clean);
-}
 
 export function CameraWizardStep1Scan({
   sourceMode,
@@ -27,6 +20,20 @@ export function CameraWizardStep1Scan({
   onContinueDirectRtsp,
   onClose,
 }) {
+  const classification = classifyCameraTargetInput(scanTarget);
+
+  const handleScanInputKeyDown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (classification.kind === 'single_host') {
+      onContinueDirectIp();
+    } else if (classification.kind === 'rtsp_url') {
+      onContinueDirectRtsp(scanTarget);
+    } else if (!scanning) {
+      onScan();
+    }
+  };
+
   return (
     <div class="p-4 sm:p-5 overflow-y-auto space-y-4 min-w-0">
       <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
@@ -81,6 +88,7 @@ export function CameraWizardStep1Scan({
                   setScanTarget(e.target.value);
                   setStep1Error('');
                 }}
+                onKeyDown={handleScanInputKeyDown}
                 placeholder={t.value('wizardSmartScanPlaceholder')}
                 class="flex-1 min-w-0 h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm"
               />
@@ -96,18 +104,40 @@ export function CameraWizardStep1Scan({
             </div>
           </div>
 
-          {isSingleIpCandidate(scanTarget) && (
-            <div class="flex items-center justify-between gap-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5">
-              <div class="text-xs text-slate-700 dark:text-slate-300 truncate">
-                IP: <span class="font-semibold">{scanTarget.trim()}</span>
+          {classification.kind === 'single_host' && (
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 min-w-0">
+              <div class="text-xs text-slate-700 dark:text-slate-300 min-w-0 break-all">
+                <span>{t.value('wizardDetectedSingleHost')}: </span>
+                <span class="font-semibold font-mono text-slate-900 dark:text-white">
+                  {classification.host}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onContinueDirectIp}
-                class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
+                class="h-8 inline-flex items-center justify-center gap-1 px-3 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
               >
                 <span>{t.value('wizardUseDirectIpBtn')}</span>
-                <ArrowRight class="w-3.5 h-3.5" />
+                <ArrowRight class="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
+          )}
+
+          {classification.kind === 'rtsp_url' && (
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 min-w-0">
+              <div class="text-xs text-slate-700 dark:text-slate-300 min-w-0 break-all">
+                <span>{t.value('wizardDetectedRtspUrl')}: </span>
+                <span class="font-semibold font-mono text-slate-900 dark:text-white">
+                  {classification.parsed.host}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onContinueDirectRtsp(scanTarget)}
+                class="h-8 inline-flex items-center justify-center gap-1 px-3 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
+              >
+                <span>{t.value('wizardUseRtspBtn')}</span>
+                <ArrowRight class="w-3.5 h-3.5 shrink-0" />
               </button>
             </div>
           )}
@@ -174,6 +204,12 @@ export function CameraWizardStep1Scan({
                 setDirectRtspInput(e.target.value);
                 setStep1Error('');
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  onContinueDirectRtsp();
+                }
+              }}
               placeholder={t.value('wizardDirectRtspPlaceholder')}
               class="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm"
             />
@@ -190,7 +226,7 @@ export function CameraWizardStep1Scan({
           <div class="flex justify-end">
             <button
               type="button"
-              onClick={onContinueDirectRtsp}
+              onClick={() => onContinueDirectRtsp()}
               class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-sm font-semibold bg-brand-500 text-white hover:bg-brand-600 cursor-pointer"
             >
               <span>{t.value('wizardContinueStep2Btn')}</span>

@@ -12,7 +12,9 @@ import { formatDateTimeMs } from '../utils/formatters.js';
 import {
   authUser,
   locale,
+  overviewData,
   pushToast,
+  refreshOverview,
   refreshUpdateStatus,
   showBackupModal,
   t,
@@ -34,6 +36,13 @@ export function SettingsPage() {
   const [applyingUpdate, setApplyingUpdate] = useState(false);
 
   const isAdmin = authUser.value?.user?.role === 'admin';
+  const whepAvailable = Boolean(overviewData.value?.go2rtc_whep_available);
+
+  useEffect(() => {
+    if (!overviewData.value) {
+      refreshOverview();
+    }
+  }, []);
 
   useEffect(() => {
     if (!isAdmin) {
@@ -101,7 +110,7 @@ export function SettingsPage() {
       });
       setSettings(updated);
       setSegmentDurationSecs(updated.segment_duration_secs ?? updated.default_rotate_secs ?? 60);
-      pushToast('OK', 'info');
+      pushToast(t.value('settingsSavedToast'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
     }
@@ -116,7 +125,9 @@ export function SettingsPage() {
       });
       updateStatus.value = res;
       pushToast(
-        res?.latest_version ? `v${res.latest_version} (${res.state})` : res?.state || 'OK',
+        res?.latest_version
+          ? `v${res.latest_version} (${res.state})`
+          : t.value('updateCheckDoneToast'),
         'info',
       );
     } catch (err) {
@@ -157,7 +168,7 @@ export function SettingsPage() {
         },
       });
       updateStatus.value = res;
-      pushToast('OK', 'info');
+      pushToast(t.value('updatePolicySavedToast'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
     }
@@ -190,7 +201,7 @@ export function SettingsPage() {
 
       {loading && !settings && (
         <div class="p-6 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] text-xs text-slate-500">
-          SWatch NVR...
+          {t.value('loadingLabel')}
         </div>
       )}
 
@@ -281,42 +292,46 @@ export function SettingsPage() {
                 class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-xs font-mono"
               />
             </div>
-            <div>
-              <label
-                htmlFor="sys-webrtc-ip"
-                class="block text-xs font-medium mb-1 text-slate-500"
-              >
-                {t.value('webrtcPublicIpLabel')}
-              </label>
-              <input
-                id="sys-webrtc-ip"
-                name="webrtc_public_ip"
-                type="text"
-                autoComplete="off"
-                value={webrtcPublicIp}
-                onInput={(e) => setWebrtcPublicIp(e.target.value)}
-                placeholder="192.168.1.10"
-                class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm font-mono"
-              />
-            </div>
-            <div class="sm:col-span-2">
-              <label
-                htmlFor="sys-webrtc-ports"
-                class="block text-xs font-medium mb-1 text-slate-500"
-              >
-                {t.value('webrtcUdpPortRangeLabel')}
-              </label>
-              <input
-                id="sys-webrtc-ports"
-                name="webrtc_udp_port_range"
-                type="text"
-                autoComplete="off"
-                value={webrtcUdpPortRange}
-                onInput={(e) => setWebrtcUdpPortRange(e.target.value)}
-                placeholder="50000-50100"
-                class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm font-mono"
-              />
-            </div>
+            {whepAvailable && (
+              <>
+                <div>
+                  <label
+                    htmlFor="sys-webrtc-ip"
+                    class="block text-xs font-medium mb-1 text-slate-500"
+                  >
+                    {t.value('webrtcPublicIpLabel')}
+                  </label>
+                  <input
+                    id="sys-webrtc-ip"
+                    name="webrtc_public_ip"
+                    type="text"
+                    autoComplete="off"
+                    value={webrtcPublicIp}
+                    onInput={(e) => setWebrtcPublicIp(e.target.value)}
+                    placeholder="192.168.1.10"
+                    class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm font-mono"
+                  />
+                </div>
+                <div class="sm:col-span-2">
+                  <label
+                    htmlFor="sys-webrtc-ports"
+                    class="block text-xs font-medium mb-1 text-slate-500"
+                  >
+                    {t.value('webrtcUdpPortRangeLabel')}
+                  </label>
+                  <input
+                    id="sys-webrtc-ports"
+                    name="webrtc_udp_port_range"
+                    type="text"
+                    autoComplete="off"
+                    value={webrtcUdpPortRange}
+                    onInput={(e) => setWebrtcUdpPortRange(e.target.value)}
+                    placeholder="50000-50100"
+                    class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm font-mono"
+                  />
+                </div>
+              </>
+            )}
           </div>
           <button
             type="submit"

@@ -1,8 +1,8 @@
-# SWatch NVR Core (`v1.0.0`)
+# SWatch NVR Core (`v1.0.1`)
 
 **SWatch** là hệ thống đầu ghi hình **NVR / VMS tự lưu trữ viết 100% Pure Rust**, đóng gói thành **1 tệp thực thi Linux duy nhất** (nhúng sẵn giao diện Web SPA Preact nén `.gz`, **0 FFmpeg**, **0 OpenCV**, **0 OpenSSL**). Thiết kế dành cho cả phần cứng tận dụng (`1 CPU / 1 GB RAM`) lẫn máy chủ đa nhân với lõi ghi hình **100% Zero-Transcode Passthrough**, chịu mất điện đột ngột (**Micro-fMP4 + Crash Recovery**) và vận hành **CLI-first chuẩn Unix**.
 
-[Cài đặt nhanh](#-cài-đặt-nhanh) · [Tham chiếu CLI](#-tham-chiếu-cli--mã-thoát) · [Cập nhật ký số](#-vận-hành--cập-nhật-tự-động) · [Bản phát hành & Ghi chú phiên bản](https://github.com/lucaslong24/SWatch/releases) · [Chính sách bảo mật](./SECURITY.md) · [Kiến trúc](./SWATCH-ROADMAP.md)
+[Cài đặt nhanh](#-cài-đặt-nhanh) · [Tham chiếu CLI](#-tham-chiếu-cli--mã-thoát) · [Cập nhật ký số](#-vận-hành--cập-nhật-tự-động) · [Bản phát hành & Ghi chú phiên bản](https://github.com/lucaslong24/SWatch/releases) · [Chính sách bảo mật](./SECURITY.md)
 
 ---
 
@@ -10,7 +10,7 @@
 
 - **Ghi hình 0% Transcode & Chịu mất điện**: Kéo duy nhất 1 phiên RTSP/RTP trên mỗi luồng (`Single-Ingest 1-ra-N` qua `retina`), xả từng GOP Micro-fMP4 (`moof + mdat`) trên luồng I/O tách biệt, tự cắt/phục hồi đoạn ghi dở khi mất điện (`StartupCrashRecovery`), và tự khởi động lại camera nếu kẹt ghi đĩa âm thầm `> 3 phút`.
 - **Phát trực tiếp & Xem lại độ trễ thấp**: MSE fMP4 qua WebSocket (tự tách audio G.711 sang WebAudio PCM, kiểm tra H.265 fallback tự động), LL-HLS (Safari), `/api/v1/streams/{id}/live.mp4` cho Native Client, proxy WebRTC WHEP qua `go2rtc` (tùy chọn), Timeline 24h đa camera và xuất MP4 tua mượt tức thì (0 tệp tạm).
-- **Dò camera ONVIF 3 tầng & Bảo vệ phần cứng cũ**: Quét LAN RFC1918 an toàn (`3702/UDP` + đa cổng ONVIF + 25+ chữ ký RTSP theo hãng), PTZ, PullPoint Events, đàm thoại 2 chiều, tự đồng bộ giờ UTC; giám sát nguồn AC/Pin (`/sys/class/power_supply`), nhiệt độ CPU, S.M.A.R.T ổ đĩa, thẻ bảo vệ `.swatch_volume_meta` và sàn an toàn **OS Disk Safety Floor**.
+- **Dò camera ONVIF 3 tầng & Mạng riêng ảo**: Quét LAN RFC1918, Tailscale/CGNAT (`100.64.0.0/10`) và IPv6 ULA (`fc00::/7`, hỗ trợ hostname `4via6` dạng `192-168-1-61-via-1`), `3702/UDP`, đa cổng ONVIF + 26 chữ ký RTSP theo hãng, PTZ, PullPoint Events, đàm thoại 2 chiều, tự đồng bộ giờ UTC; giám sát nguồn AC/Pin (`/sys/class/power_supply`), nhiệt độ CPU, S.M.A.R.T ổ đĩa, thẻ bảo vệ `.swatch_volume_meta` và sàn an toàn **OS Disk Safety Floor**.
 - **An ninh & Vòng đời một nguồn sự thật**: Quản lý tập trung qua `/var/lib/swatch/install-manifest.json`; tự động cập nhật ký số **Ed25519 khóa kép** + tách biệt đặc quyền qua `swatch-apply.{path,service}` (0 `sudoers`); cấm `?token=`/`?api_key=` trên URL (chỉ dùng cookie `HttpOnly`, header `Authorization`/`X-API-Key` hoặc vé 1 lần `?ticket=` hạn `30s`).
 
 ### Số đo thực nghiệm trên `1 CPU / 1 GB RAM` (`aarch64`, 4 luồng RTSP `1080p` 15 fps)
@@ -181,6 +181,4 @@ make build-release  # Biên dịch binary phát hành độc lập
 
 - **Ghi chú phát hành theo từng phiên bản**: Xem trực tiếp tại [GitHub Releases](https://github.com/lucaslong24/SWatch/releases) hoặc tóm tắt ngắn tại [CHANGELOG.md](./CHANGELOG.md).
 - **Bảo mật & Chữ ký số**: [SECURITY.md](./SECURITY.md)
-- **Thiết kế kiến trúc & Lộ trình**: [SWATCH-ROADMAP.md](./SWATCH-ROADMAP.md)
-- **Phụ thuộc hệ thống**: [SYSTEM_DEPS.md](./SYSTEM_DEPS.md)
 - **Giấy phép**: [MIT License](./LICENSE)

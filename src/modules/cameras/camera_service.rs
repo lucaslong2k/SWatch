@@ -20,7 +20,7 @@ use crate::modules::ingest::media_hub::{CameraRuntimeStats, CameraWorkerConfig, 
 use crate::modules::storage::micro_fmp4_writer::{WriterCameraConfig, WriterVolumeConfig};
 use crate::utils::api_response::AppError;
 use crate::utils::crypto_helper::{decrypt_secret, encrypt_secret};
-use crate::utils::ssrf_guard::{validate_probe_host, validate_probe_url};
+use crate::utils::ssrf_guard::{format_url_host, validate_probe_host, validate_probe_url};
 use crate::utils::time_formatter::unix_now_ms;
 
 use super::onvif_event_listener::{OnvifEventsTestResultDto, test_onvif_pullpoint_support};
@@ -99,6 +99,11 @@ pub struct CreateCameraRequest {
 #[derive(Debug, Deserialize)]
 pub struct UpdateCameraRequest {
     pub name: Option<String>,
+    pub ip_address: Option<String>,
+    pub onvif_port: Option<i64>,
+    pub rtsp_port: Option<i64>,
+    pub brand: Option<String>,
+    pub model: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
     pub ingest_engine: Option<String>,
@@ -487,6 +492,37 @@ pub async fn update_camera(
         .ok_or_else(|| AppError::NotFound("Không tìm thấy camera".into()))
     })?;
 
+    let next_ip_address = match req.ip_address {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(validate_probe_host(trimmed)?)
+            }
+        }
+        None => None,
+    };
+    if let Some(p) = req.onvif_port
+        && !(1..=65535).contains(&p)
+    {
+        return Err(AppError::BadRequest(
+            "onvif_port phải nằm trong khoảng 1..=65535".into(),
+        ));
+    }
+    if let Some(p) = req.rtsp_port
+        && !(1..=65535).contains(&p)
+    {
+        return Err(AppError::BadRequest(
+            "rtsp_port phải nằm trong khoảng 1..=65535".into(),
+        ));
+    }
+    let next_brand = req
+        .brand
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let next_model = req.model.map(|s| s.trim().to_string());
+
     if let Some(ref u) = req.main_rtsp_url {
         validate_probe_url(u)?;
     }
@@ -593,6 +629,8 @@ pub async fn update_camera(
         _ => None,
     };
 
+    let ip_changed = next_ip_address.is_some();
+
     state
         .writer
         .exec_immediate(move |conn| {
@@ -619,8 +657,13 @@ pub async fn update_camera(
                  detect_source = ?19, \
                  has_ptz = ?20, \
                  has_audio = ?21, \
-                 has_two_way_audio = ?22 \
-                 WHERE id = ?23",
+                 has_two_way_audio = ?22, \
+                 ip_address = COALESCE(?23, ip_address), \
+                 onvif_port = COALESCE(?24, onvif_port), \
+                 rtsp_port = COALESCE(?25, rtsp_port), \
+                 brand = COALESCE(?26, brand), \
+                 model = COALESCE(?27, model) \
+                 WHERE id = ?28",
                 params![
                     req.name,
                     req.username,
@@ -644,11 +687,17 @@ pub async fn update_camera(
                     i64::from(next_has_ptz),
                     i64::from(next_has_audio),
                     i64::from(next_has_two_way_audio),
+                    next_ip_address,
+                    req.onvif_port,
+                    req.rtsp_port,
+                    next_brand,
+                    next_model,
                     camera_id
                 ],
             )?;
             if req.rtsp_transport.as_deref().is_some_and(|t| t != "auto")
                 || req.main_rtsp_url.is_some()
+                || ip_changed
             {
                 let key = rtsp_udp_learned_setting_key(camera_id);
                 conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
@@ -684,6 +733,11 @@ pub async fn update_camera_schedule(
         camera_id,
         UpdateCameraRequest {
             name: None,
+            ip_address: None,
+            onvif_port: None,
+            rtsp_port: None,
+            brand: None,
+            model: None,
             username: None,
             password: None,
             ingest_engine: None,
@@ -753,7 +807,8 @@ pub async fn trigger_time_sync(state: &AppState, camera_id: i64) -> Result<i64, 
     })?;
 
     let (xaddr_opt, ip, user, pass_enc, port) = row;
-    let xaddr = xaddr_opt.unwrap_or_else(|| format!("http://{ip}:{port}/onvif/device_service"));
+    let url_host = format_url_host(&ip);
+    let xaddr = xaddr_opt.unwrap_or_else(|| format!("http://{url_host}:{port}/onvif/device_service"));
     let password = decrypt_secret(&state.master_enc_key, &pass_enc)?;
     let synced_ms = sync_camera_time_onvif(&xaddr, &user, &password).await?;
 
@@ -1075,10 +1130,11 @@ pub async fn test_camera_onvif_events(
 
     let (ip, port, onvif_xaddr, events_xaddr, username, password_enc) = row;
     let password = decrypt_secret(&state.master_enc_key, &password_enc)?;
+    let url_host = format_url_host(&ip);
     let endpoint = events_xaddr
         .filter(|s| !s.trim().is_empty())
         .or_else(|| onvif_xaddr.filter(|s| !s.trim().is_empty()))
-        .unwrap_or_else(|| format!("http://{ip}:{port}/onvif/event_service"));
+        .unwrap_or_else(|| format!("http://{url_host}:{port}/onvif/event_service"));
 
     Ok(test_onvif_pullpoint_support(&endpoint, &username, &password).await)
 }

@@ -2,6 +2,18 @@
 
 Ghi chú chi tiết từng bản phát hành được đính kèm trực tiếp trên mỗi **GitHub Release & Git Tag** tại [Releases](https://github.com/lucaslong24/SWatch/releases). Tệp này lưu tóm tắt ngắn gọn các mốc phát hành chính theo [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-06
+
+### Fixed
+- `src/utils/ssrf_guard.rs`, `src/modules/discovery/*`, `src/cli/cli_doctor_checks.rs`: Hỗ trợ đầy đủ hostname chứa dấu gạch ngang và Tailscale `4via6` (VD: `192-168-1-61-via-1`, `*.ts.net`, `*.local`) trong quét mạng, dò ONVIF Tầng 2, dò RTSP 26 hãng Tầng 3 và `swatch doctor`; mở dải CGNAT (`100.64.0.0/10`) và IPv6 ULA (`fc00::/7`) kèm hậu kiểm DNS chống SSRF/IP công cộng; bảo toàn hostname gốc khi camera sau router NAT/`4via6` trả về IP nội bộ trên `GetStreamUri` / `GetSnapshotUri`.
+- `web/src/pages/EventsPage.jsx`: Ẩn nút `Đẩy lại Cloud` hiện sai trên các sự kiện không bật đồng bộ đám mây (chỉ hiển thị khi trạng thái là `failed`).
+
+### Changed
+- `web/src/pages/LiveViewPage.jsx`, `web/src/pages/SettingsPage.jsx`, `web/src/components/CameraWizardAdvancedFields.jsx`, `src/modules/system/system_controller.rs`: Tự động ẩn hoàn toàn cụm `WebRTC (Siêu trễ thấp)`, dòng nhắc `go2rtc` và cấu hình NAT/UDP WebRTC khi chưa kích hoạt `go2rtc`; bổ sung cờ `ffmpeg_available` và `offsite_s3_enabled` để ẩn các bộ thu luồng phụ trợ chưa cài đặt.
+- `web/src/utils/targetClassifier.js`, `web/src/components/CameraWizardStep1Scan.jsx`, `web/src/components/CameraOnboardingWizard.jsx`, `web/src/components/CameraEditModal.jsx`, `src/modules/cameras/camera_service.rs`: Ô nhập thông minh 1 chạm tự phân loại địa chỉ/dải IP/hostname/link `rtsp://`; thu gọn biểu mẫu chỉnh sửa camera thành 2 lớp kèm nút `Dò lại tự động` cập nhật địa chỉ/cổng/luồng qua `PUT /api/v1/cameras/:id`.
+- `web/src/components/ConfirmActionModal.jsx`, `web/src/pages/*`, `web/src/locales/{vi,en}.js`: Tự chọn lưới `1x1`/`2x2`/`3x3` ở Live View, thẻ CTA thêm camera đầu tiên khi trống, lối tắt 1 chạm Xem trực tiếp / Xem lại, tua nhanh `-10s`/`+10s`/`Sự kiện tiếp theo` ở Playback, hộp thoại xác nhận trước mọi thao tác xóa quản trị và chuẩn hóa 100% nhãn/toast song ngữ `VI/EN` (xóa khóa chết `whepExperimentalNotice`).
+- `Cargo.toml`, `web/package.json`, `README.md`, `SECURITY.md`, `.gitignore`, `tests/ga_signed_updater_and_rollback_test.rs`: Nâng phiên bản lên `1.0.1`, tinh gọn bảng phiên bản hỗ trợ trong `SECURITY.md`, đưa các tệp/thư mục quy trình nội bộ vào `.gitignore` và đồng bộ bài kiểm thử đóng gói theo 4 tài liệu gốc công khai.
+
 ## [1.0.0] - 2026-12-06
 
 Bản phát hành **1.0.0 GA** đầu tiên trên kênh `stable` cho Linux `glibc >= 2.31` (`x86_64`, `aarch64`, `armv7`).

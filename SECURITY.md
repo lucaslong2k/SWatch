@@ -4,8 +4,7 @@
 
 | Nhánh phiên bản | Trạng thái hỗ trợ | Ghi chú |
 | :--- | :---: | :--- |
-| `1.0.x` (`stable`) | Đang hỗ trợ | Bản phát hành chính thức 1.0 GA cho Linux `glibc >= 2.31` (`x86_64`, `aarch64`, `armv7`) |
-| `< 1.0.0` | Ngừng hỗ trợ | Các bản tiền phát hành nội bộ trước GA |
+| `1.0.x` (`stable`) | Đang hỗ trợ | Bản phát hành chính thức cho Linux `glibc >= 2.31` (`x86_64`, `aarch64`, `armv7`) |
 
 ---
 

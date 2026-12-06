@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, SearchCheck, Settings2 } from 'lucide-preact';
-import { t } from '../state/appStore.js';
+import { overviewData, t } from '../state/appStore.js';
 
 export function CameraWizardAdvancedFields({
   showAdvanced,
@@ -37,6 +37,11 @@ export function CameraWizardAdvancedFields({
   eventsTestResult,
   onTestOnvifEvents,
 }) {
+  const showGo2rtcOption =
+    Boolean(overviewData.value?.go2rtc_whep_available) || ingestEngine === 'go2rtc';
+  const showFfmpegOption =
+    Boolean(overviewData.value?.ffmpeg_available) || ingestEngine === 'ffmpeg_fallback';
+
   return (
     <div class="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
       <button
@@ -198,14 +203,16 @@ export function CameraWizardAdvancedFields({
                 class="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm"
               >
                 <option value="retina">{t.value('ingestRtspNative')}</option>
-                <option value="go2rtc">{t.value('ingestGo2Rtc')}</option>
-                <option value="ffmpeg_fallback">FFmpeg Fallback (-c copy)</option>
+                {showGo2rtcOption && <option value="go2rtc">{t.value('ingestGo2Rtc')}</option>}
+                {showFfmpegOption && (
+                  <option value="ffmpeg_fallback">{t.value('ingestFfmpegFallback')}</option>
+                )}
               </select>
             </div>
             {volumes?.length > 0 && (
               <div>
                 <label htmlFor="wizard-volume" class="block text-xs font-medium mb-1 text-slate-500">
-                  Storage Volume
+                  {t.value('storageVolumeLabel')}
                 </label>
                 <select
                   id="wizard-volume"

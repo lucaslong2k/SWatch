@@ -13,31 +13,60 @@ use swatch::extensions::camera_ingest_trait::CameraIngestSource;
 use swatch::modules::cameras::onvif_time_sync::build_set_system_date_and_time_body;
 use swatch::modules::discovery::brand_rtsp_signatures::{
     BRAND_RTSP_PROFILES, RtspProbeOutcome, probe_brand_rtsp_detailed, probe_brand_rtsp_fallback,
+    probe_brand_rtsp_host_detailed,
 };
 use swatch::modules::discovery::lan_port_scanner::collect_auto_lan_ips_from_candidates;
 use swatch::modules::discovery::onvif_soap_client::{
     OnvifProfileDto, build_soap_envelope, extract_first_tag_value, parse_capabilities_or_services,
-    parse_device_info, parse_media_profiles, select_best_profile_streams,
+    parse_device_info, parse_media_profiles, rewrite_uri_host, select_best_profile_streams,
 };
 use swatch::modules::ingest::camera_ingest_worker::{
     RetinaIngestSource, should_retry_video_only,
 };
 use swatch::utils::api_response::AppError;
 use swatch::utils::ssrf_guard::{
-    is_rfc1918_private_ipv4, validate_probe_host, validate_probe_url, validate_scan_target,
+    ScanTargetSpec, format_url_host, is_rfc1918_private_ipv4, parse_scan_target_specs,
+    resolve_and_validate_probe_host, validate_probe_host, validate_probe_url, validate_scan_target,
 };
 
 #[test]
 fn ssrf_guard_allows_lan_and_blocks_dangerous_targets() {
-    // Allowed RFC1918 LAN targets
-    assert!(validate_probe_host("192.168.1.50").is_ok());
-    assert!(validate_probe_host("10.0.0.12").is_ok());
-    assert!(validate_probe_host("172.16.5.20").is_ok());
+    // Allowed RFC1918 LAN, CGNAT/Tailscale, IPv6 ULA, and RFC 1123 hostnames
+    for ok_host in [
+        "192.168.1.50",
+        "10.0.0.12",
+        "172.16.5.20",
+        "100.124.248.22",
+        "fc00::1",
+        "fd7a:115c:a1e0:b1a:0:1:c0a8:13d",
+        "[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]",
+        "192-168-1-61-via-1",
+        "192-168-1-61-via-1.tail059677.ts.net",
+        "cam-cong.local",
+    ] {
+        assert!(
+            validate_probe_host(ok_host).is_ok(),
+            "expected SSRF guard to allow '{ok_host}'"
+        );
+    }
     assert!(validate_scan_target("192.168.10.0/24").is_ok());
     assert!(validate_probe_url("rtsp://192.168.1.50:554/Streaming/Channels/101").is_ok());
+    assert!(validate_probe_url("rtsp://192-168-1-61-via-1:554/stream1").is_ok());
+    assert!(
+        validate_probe_url("http://[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]:2020/onvif/device_service")
+            .is_ok()
+    );
+    assert_eq!(
+        format_url_host("fd7a:115c:a1e0:b1a:0:1:c0a8:13d"),
+        "[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]"
+    );
+    assert_eq!(format_url_host("192-168-1-61-via-1"), "192-168-1-61-via-1");
 
-    // Blocked dangerous SSRF targets
+    // Blocked dangerous SSRF & public internet targets
     for bad in [
+        "8.8.8.8",
+        "1.1.1.1",
+        "2001:4860:4860::8888",
         "127.0.0.1",
         "127.0.1.1",
         "0.0.0.0",
@@ -45,14 +74,16 @@ fn ssrf_guard_allows_lan_and_blocks_dangerous_targets() {
         "224.0.0.1",
         "::1",
         "fe80::1",
-        "fc00::1",
         "::ffff:127.0.0.1",
         "::ffff:169.254.169.254",
+        "::ffff:8.8.8.8",
         "2130706433",
         "0x7f000001",
         "0177.0.0.1",
         "127.1",
         "localhost",
+        "cam.localhost",
+        "cam.localdomain",
     ] {
         assert!(
             validate_probe_host(bad).is_err(),
@@ -62,7 +93,162 @@ fn ssrf_guard_allows_lan_and_blocks_dangerous_targets() {
 
     assert!(validate_scan_target("127.0.0.0/24").is_err());
     assert!(validate_scan_target("169.254.169.0/24").is_err());
+    assert!(validate_scan_target("8.8.8.0/24").is_err());
     assert!(validate_probe_url("file:///etc/passwd").is_err());
+    assert!(validate_probe_url("http://8.8.8.8:80/onvif/device_service").is_err());
+}
+
+#[tokio::test]
+async fn resolve_and_validate_probe_host_handles_literals_and_nxdomain_422() {
+    let (host_v4, ips_v4) = resolve_and_validate_probe_host("100.124.248.22")
+        .await
+        .unwrap();
+    assert_eq!(host_v4, "100.124.248.22");
+    assert_eq!(ips_v4, vec![IpAddr::V4(Ipv4Addr::new(100, 124, 248, 22))]);
+
+    let (host_v6, ips_v6) =
+        resolve_and_validate_probe_host("[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]")
+            .await
+            .unwrap();
+    assert_eq!(host_v6, "fd7a:115c:a1e0:b1a:0:1:c0a8:13d");
+    assert_eq!(
+        ips_v6,
+        vec!["fd7a:115c:a1e0:b1a:0:1:c0a8:13d".parse::<IpAddr>().unwrap()]
+    );
+
+    let err_pub = resolve_and_validate_probe_host("8.8.8.8").await.unwrap_err();
+    assert!(matches!(err_pub, AppError::Forbidden(_)));
+
+    let err_nx = resolve_and_validate_probe_host("nonexistent-camera-192-168-1-61.invalid")
+        .await
+        .unwrap_err();
+    assert!(matches!(err_nx, AppError::Unprocessable(_)));
+}
+
+#[test]
+fn parse_scan_target_specs_disambiguates_hyphenated_hostnames_and_ipv4_ranges() {
+    let single_host = parse_scan_target_specs("192-168-1-61-via-1").unwrap();
+    assert_eq!(
+        single_host,
+        vec![ScanTargetSpec::Hostname("192-168-1-61-via-1".to_string())]
+    );
+
+    let mixed = parse_scan_target_specs("192-168-1-61-via-1, 192.168.1.10-12").unwrap();
+    assert_eq!(
+        mixed,
+        vec![
+            ScanTargetSpec::Hostname("192-168-1-61-via-1".to_string()),
+            ScanTargetSpec::Ipv4(Ipv4Addr::new(192, 168, 1, 10)),
+            ScanTargetSpec::Ipv4(Ipv4Addr::new(192, 168, 1, 11)),
+            ScanTargetSpec::Ipv4(Ipv4Addr::new(192, 168, 1, 12)),
+        ]
+    );
+
+    let ula = parse_scan_target_specs("fd7a:115c:a1e0:b1a:0:1:c0a8:13d/128").unwrap();
+    assert_eq!(
+        ula,
+        vec![ScanTargetSpec::Ipv6(
+            "fd7a:115c:a1e0:b1a:0:1:c0a8:13d".parse().unwrap()
+        )]
+    );
+
+    // Malformed ranges, SSRF ranges, and public IP ranges must fail
+    assert!(parse_scan_target_specs("192.168.1.10-20-30").is_err());
+    assert!(parse_scan_target_specs("10.12.25.10-5").is_err());
+    assert!(parse_scan_target_specs("127.1-5").is_err());
+    assert!(parse_scan_target_specs("8.8.8.1-5").is_err());
+    assert!(parse_scan_target_specs("2001:4860:4860::8888/128").is_err());
+}
+
+#[test]
+fn onvif_rewrite_uri_host_preserves_hyphenated_hostname_and_brackets_ipv6_ula() {
+    assert_eq!(
+        rewrite_uri_host(
+            "192-168-1-61-via-1",
+            None,
+            "rtsp://192.168.1.61:554/Streaming/Channels/101"
+        ),
+        "rtsp://192-168-1-61-via-1:554/Streaming/Channels/101"
+    );
+    assert_eq!(
+        rewrite_uri_host(
+            "192-168-1-61-via-1",
+            None,
+            "http://192.168.1.61:2020/snapshot?channel=1"
+        ),
+        "http://192-168-1-61-via-1:2020/snapshot?channel=1"
+    );
+    assert_eq!(
+        rewrite_uri_host(
+            "fd7a:115c:a1e0:b1a:0:1:c0a8:13d",
+            Some(80),
+            "http://192.168.1.61/onvif/media_service"
+        ),
+        "http://[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]/onvif/media_service"
+    );
+    assert_eq!(
+        rewrite_uri_host(
+            "fd7a:115c:a1e0:b1a:0:1:c0a8:13d",
+            Some(2020),
+            "http://192.168.1.61/onvif/media_service"
+        ),
+        "http://[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]:2020/onvif/media_service"
+    );
+}
+
+#[tokio::test]
+async fn brand_rtsp_host_probe_preserves_display_hostname_on_tier3_match() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let server_task = tokio::spawn(async move {
+        for _ in 0..8 {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                if let Ok(n) = sock.read(&mut buf).await {
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let resp = if req.contains("rtsp://192-168-1-61-via-1:")
+                        && (req.contains("/stream1 ") || req.contains("/stream2 "))
+                    {
+                        "RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n"
+                    } else {
+                        "RTSP/1.0 404 Not Found\r\nCSeq: 2\r\n\r\n"
+                    };
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                }
+            });
+        }
+    });
+
+    let outcome = probe_brand_rtsp_host_detailed(
+        "192-168-1-61-via-1",
+        &[IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        port,
+        "TP-Link",
+        "admin",
+        "pass",
+    )
+    .await;
+
+    match outcome {
+        RtspProbeOutcome::Matched(matched) => {
+            assert_eq!(matched.brand, "TP-Link");
+            assert_eq!(
+                matched.main_rtsp_url,
+                format!("rtsp://192-168-1-61-via-1:{port}/stream1")
+            );
+            assert_eq!(
+                matched.sub_rtsp_url.as_deref(),
+                Some(format!("rtsp://192-168-1-61-via-1:{port}/stream2").as_str())
+            );
+        }
+        other => panic!("Expected Matched for hostname Tier 3 probe, got {other:?}"),
+    }
+
+    server_task.abort();
 }
 
 #[test]

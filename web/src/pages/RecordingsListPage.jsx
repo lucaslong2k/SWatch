@@ -97,13 +97,13 @@ function SegmentsTable({ segments, loc, onTogglePin, onViewTimeline }) {
       <table class="w-full text-xs text-left">
         <thead>
           <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-            <th class="px-4 py-2.5">Camera</th>
-            <th class="px-4 py-2.5">Start</th>
-            <th class="px-4 py-2.5">Codec</th>
-            <th class="px-4 py-2.5">Duration</th>
-            <th class="px-4 py-2.5">Size</th>
-            <th class="px-4 py-2.5">Status</th>
-            <th class="px-4 py-2.5 text-right">Actions</th>
+            <th class="px-4 py-2.5">{t.value('recColCamera')}</th>
+            <th class="px-4 py-2.5">{t.value('recColStart')}</th>
+            <th class="px-4 py-2.5">{t.value('recColCodec')}</th>
+            <th class="px-4 py-2.5">{t.value('recColDuration')}</th>
+            <th class="px-4 py-2.5">{t.value('recColSize')}</th>
+            <th class="px-4 py-2.5">{t.value('recColStatus')}</th>
+            <th class="px-4 py-2.5 text-right">{t.value('recColActions')}</th>
           </tr>
         </thead>
         <tbody>
@@ -372,7 +372,7 @@ export function RecordingsListPage() {
                             )}
                             {slot.recoveredCount > 0 && (
                               <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                                {slot.recoveredCount} recovered
+                                {slot.recoveredCount} {t.value('recRecoveredBadge')}
                               </span>
                             )}
                             <span class="text-[11px] font-semibold text-brand-600 dark:text-brand-400">

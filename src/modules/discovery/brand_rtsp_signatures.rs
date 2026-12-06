@@ -7,6 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::utils::http_client::build_digest_auth_header;
+use crate::utils::ssrf_guard::format_url_host;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BrandRtspProfile {
@@ -225,6 +226,7 @@ enum PathProbeStatus {
 }
 
 async fn send_rtsp_describe(
+    url_host: &str,
     ip: IpAddr,
     port: u16,
     path: &str,
@@ -236,7 +238,7 @@ async fn send_rtsp_describe(
         .await
         .ok()?
         .ok()?;
-    let url = format!("rtsp://{ip}:{port}{path}");
+    let url = format!("rtsp://{url_host}:{port}{path}");
     let auth_line = auth_header
         .map(|h| format!("Authorization: {h}\r\n"))
         .unwrap_or_default();
@@ -267,6 +269,7 @@ async fn send_rtsp_describe(
 }
 
 async fn probe_rtsp_path(
+    url_host: &str,
     ip: IpAddr,
     port: u16,
     path: &str,
@@ -274,7 +277,9 @@ async fn probe_rtsp_path(
     password: &str,
     timeout: Duration,
 ) -> (PathProbeStatus, Option<String>) {
-    let Some((code, www_auth)) = send_rtsp_describe(ip, port, path, None, timeout).await else {
+    let Some((code, www_auth)) =
+        send_rtsp_describe(url_host, ip, port, path, None, timeout).await
+    else {
         return (PathProbeStatus::Other, None);
     };
     if code == 200 {
@@ -286,7 +291,7 @@ async fn probe_rtsp_path(
         }
         if let Some(ref challenge) = www_auth {
             let auth_hdr = if challenge.to_ascii_lowercase().starts_with("digest ") {
-                let uri = format!("rtsp://{ip}:{port}{path}");
+                let uri = format!("rtsp://{url_host}:{port}{path}");
                 build_digest_auth_header(challenge, "DESCRIBE", &uri, username, password)
             } else {
                 let token = B64.encode(format!("{username}:{password}"));
@@ -294,7 +299,7 @@ async fn probe_rtsp_path(
             };
             if let Some(hdr) = auth_hdr
                 && let Some((code2, _)) =
-                    send_rtsp_describe(ip, port, path, Some(&hdr), timeout).await
+                    send_rtsp_describe(url_host, ip, port, path, Some(&hdr), timeout).await
             {
                 let status = match code2 {
                     200 => PathProbeStatus::Ok,
@@ -327,21 +332,42 @@ fn ordered_profiles(brand_hint: &str) -> Vec<&'static BrandRtspProfile> {
     preferred
 }
 
-/// Tier 3 fallback returning detailed match vs authentication failure (`401 Unauthorized`).
-pub async fn probe_brand_rtsp_detailed(
-    ip: IpAddr,
+/// Dual-stack Tier 3 fallback connecting over `resolved_ips` (IPv4 or IPv6 ULA) while preserving
+/// `display_host` (bracketed when IPv6 via [`format_url_host`]) in all RTSP `DESCRIBE` requests and output URLs.
+pub async fn probe_brand_rtsp_host_detailed(
+    display_host: &str,
+    resolved_ips: &[IpAddr],
     rtsp_port: u16,
     brand_hint: &str,
     username: &str,
     password: &str,
 ) -> RtspProbeOutcome {
+    if resolved_ips.is_empty() {
+        return RtspProbeOutcome::NotFound;
+    }
+    let url_host = format_url_host(display_host);
     let timeout = Duration::from_millis(1200);
-    // Quick check if RTSP port is reachable and discriminates bogus paths
-    let Some((bogus_code, realm_challenge)) =
-        send_rtsp_describe(ip, rtsp_port, "/__swatch_nonexistent__", None, timeout).await
-    else {
+    // Quick check across resolved IPs to pick the first reachable RTSP endpoint
+    let mut initial_probe: Option<(IpAddr, u16, Option<String>)> = None;
+    for &candidate_ip in resolved_ips {
+        if let Some((code, challenge)) = send_rtsp_describe(
+            &url_host,
+            candidate_ip,
+            rtsp_port,
+            "/__swatch_nonexistent__",
+            None,
+            timeout,
+        )
+        .await
+        {
+            initial_probe = Some((candidate_ip, code, challenge));
+            break;
+        }
+    }
+    let Some((ip, bogus_code, realm_challenge)) = initial_probe else {
         return RtspProbeOutcome::NotFound;
     };
+
     let mut effective_hint = brand_hint.to_string();
     if effective_hint.is_empty()
         && let Some(ref ch) = realm_challenge
@@ -365,11 +391,13 @@ pub async fn probe_brand_rtsp_detailed(
             candidates.extend_from_slice(prof.extra_main_paths);
             for path in candidates {
                 let (st, _) =
-                    probe_rtsp_path(ip, rtsp_port, path, username, password, timeout).await;
+                    probe_rtsp_path(&url_host, ip, rtsp_port, path, username, password, timeout)
+                        .await;
                 match st {
                     PathProbeStatus::Ok => {
                         let sub_ok = matches!(
                             probe_rtsp_path(
+                                &url_host,
                                 ip,
                                 rtsp_port,
                                 prof.sub_path,
@@ -383,9 +411,9 @@ pub async fn probe_brand_rtsp_detailed(
                         );
                         return RtspProbeOutcome::Matched(BrandRtspMatch {
                             brand: prof.brand.to_string(),
-                            main_rtsp_url: format!("rtsp://{ip}:{rtsp_port}{path}"),
+                            main_rtsp_url: format!("rtsp://{url_host}:{rtsp_port}{path}"),
                             sub_rtsp_url: if sub_ok {
-                                Some(format!("rtsp://{ip}:{rtsp_port}{}", prof.sub_path))
+                                Some(format!("rtsp://{url_host}:{rtsp_port}{}", prof.sub_path))
                             } else {
                                 None
                             },
@@ -413,12 +441,24 @@ pub async fn probe_brand_rtsp_detailed(
     {
         return RtspProbeOutcome::Matched(BrandRtspMatch {
             brand: prof.brand.to_string(),
-            main_rtsp_url: format!("rtsp://{ip}:{rtsp_port}{}", prof.main_path),
-            sub_rtsp_url: Some(format!("rtsp://{ip}:{rtsp_port}{}", prof.sub_path)),
+            main_rtsp_url: format!("rtsp://{url_host}:{rtsp_port}{}", prof.main_path),
+            sub_rtsp_url: Some(format!("rtsp://{url_host}:{rtsp_port}{}", prof.sub_path)),
         });
     }
 
     RtspProbeOutcome::NotFound
+}
+
+/// Tier 3 fallback returning detailed match vs authentication failure (`401 Unauthorized`).
+pub async fn probe_brand_rtsp_detailed(
+    ip: IpAddr,
+    rtsp_port: u16,
+    brand_hint: &str,
+    username: &str,
+    password: &str,
+) -> RtspProbeOutcome {
+    let host = ip.to_string();
+    probe_brand_rtsp_host_detailed(&host, &[ip], rtsp_port, brand_hint, username, password).await
 }
 
 /// Tier 3 fallback: probes RTSP `DESCRIBE` using the 26-brand signature matrix (prioritizing `brand_hint`).

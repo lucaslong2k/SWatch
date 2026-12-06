@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { RotateCcw, RotateCw, SkipForward } from 'lucide-preact';
 import { ShareLinkModal } from '../components/ShareLinkModal.jsx';
 import { TimelineScrubber } from '../components/TimelineScrubber.jsx';
 import {
@@ -278,6 +279,41 @@ export function PlaybackPage() {
     setToClock(msToTimeInput(resolved.to));
   };
 
+  const nextEvent = useMemo(() => {
+    const events = timeline?.events;
+    if (!Array.isArray(events) || events.length === 0) return null;
+    const cur = playheadMs || 0;
+    const sorted = [...events].sort((a, b) => (a.start_time_ms || 0) - (b.start_time_ms || 0));
+    return sorted.find((ev) => (ev.start_time_ms || 0) > cur + 1000) || null;
+  }, [timeline?.events, playheadMs]);
+
+  const handleSkipSeconds = (deltaSec) => {
+    if (!playRange) return;
+    const vid = videoRef.current;
+    if (vid && vid.readyState >= 1) {
+      const rawDur = vid.duration;
+      const maxSec =
+        Number.isFinite(rawDur) && rawDur > 0 ? rawDur : (playRange.to - playRange.from) / 1000;
+      const nextSec = vid.currentTime + deltaSec;
+      if (nextSec >= 0 && nextSec < maxSec - 0.5) {
+        vid.currentTime = nextSec;
+        setPlayheadMs(playRange.from + Math.round(nextSec * 1000));
+        syncWavAudio(vid, 'seek');
+        return;
+      }
+    }
+    const baseMs = playheadMs ?? playRange.from;
+    handleSeek(baseMs + deltaSec * 1000);
+  };
+
+  const handleJumpNextEvent = () => {
+    if (!nextEvent) {
+      pushToast(t('noMoreEventsToday'), 'info');
+      return;
+    }
+    handleSeek(nextEvent.start_time_ms);
+  };
+
   const handleVideoEnded = () => {
     if (!playRange || !timeline?.bands?.length) return;
     const rawDurSec = videoRef.current?.duration;
@@ -551,7 +587,7 @@ export function PlaybackPage() {
           </>
         ) : (
           <div class="h-56 flex items-center justify-center text-sm text-slate-400">
-            {loading ? 'Loading...' : t('noPlaybackData')}
+            {loading ? t('loadingLabel') : t('noPlaybackData')}
           </div>
         )}
       </div>
@@ -573,6 +609,38 @@ export function PlaybackPage() {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex items-center rounded-lg border border-slate-200 dark:border-emerald-950/60 overflow-hidden bg-white dark:bg-[#111a15]">
+            <button
+              type="button"
+              disabled={!playRange}
+              onClick={() => handleSkipSeconds(-10)}
+              class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <RotateCcw class="w-3.5 h-3.5" />
+              <span>{t('skipBack10s')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!playRange}
+              onClick={() => handleSkipSeconds(10)}
+              class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 border-l border-slate-200 dark:border-emerald-950/60 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <span>{t('skipForward10s')}</span>
+              <RotateCw class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={!playRange || !nextEvent}
+            title={!nextEvent ? t('noMoreEventsToday') : t('nextEventBtn')}
+            onClick={handleJumpNextEvent}
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <SkipForward class="w-3.5 h-3.5 shrink-0" />
+            <span>{t('nextEventBtn')}</span>
+          </button>
+
           <div class="inline-flex rounded-lg border border-slate-200 dark:border-emerald-950/60 overflow-hidden bg-white dark:bg-[#111a15]">
             {[1, 6, 24].map((zh) => (
               <button
@@ -653,19 +721,9 @@ export function PlaybackPage() {
                 ? `/api/v1/recordings/${selectedCamId}/export.mp4?from=${exportFromMs}&to=${exportToMs}${streamQs}&format=mp4`
                 : '#'
             }
-            class="h-9 flex-1 sm:flex-initial inline-flex items-center justify-center px-3.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 transition"
+            class="h-9 flex-1 sm:flex-initial inline-flex items-center justify-center px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 shadow-sm transition"
           >
             ⬇ {t('exportStandardMp4Btn')}
-          </a>
-          <a
-            href={
-              selectedCamId
-                ? `/api/v1/recordings/${selectedCamId}/export.mp4?from=${exportFromMs}&to=${exportToMs}${streamQs}&format=fmp4`
-                : '#'
-            }
-            class="h-9 flex-1 sm:flex-initial inline-flex items-center justify-center px-3 rounded-xl text-xs font-semibold border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition"
-          >
-            ⬇ {t('exportFmp4Btn')}
           </a>
           <button
             type="button"
@@ -675,6 +733,16 @@ export function PlaybackPage() {
           >
             🔗 {t('shareLinkBtn')}
           </button>
+          <a
+            href={
+              selectedCamId
+                ? `/api/v1/recordings/${selectedCamId}/export.mp4?from=${exportFromMs}&to=${exportToMs}${streamQs}&format=fmp4`
+                : '#'
+            }
+            class="h-8 inline-flex items-center justify-center px-2.5 rounded-lg text-[11px] font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 transition"
+          >
+            {t('exportFmp4Btn')}
+          </a>
         </div>
       </div>
 

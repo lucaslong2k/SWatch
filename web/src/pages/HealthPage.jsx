@@ -85,7 +85,7 @@ export function HealthPage() {
       } else {
         await refreshHardwareHealth();
       }
-      pushToast('OK', 'info');
+      pushToast(t.value('smartScanDoneToast'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
     } finally {
@@ -105,7 +105,7 @@ export function HealthPage() {
           health_retention_days: Math.min(90, Math.max(1, Number(retentionDays || 7))),
         },
       });
-      pushToast('OK', 'info');
+      pushToast(t.value('healthSettingsSavedToast'), 'info');
       await refreshHardwareHealth();
     } catch (err) {
       pushToast(err.message, 'error');
@@ -163,7 +163,7 @@ export function HealthPage() {
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-2 min-w-0">
           <div class="flex items-center justify-between text-xs text-slate-500">
-            <span>AC / Battery UPS</span>
+            <span>{t.value('powerUpsTitle')}</span>
             <BatteryIcon
               class={`w-4 h-4 ${
                 hw.ac_online === false ? 'text-amber-500' : 'text-emerald-500'
@@ -201,7 +201,7 @@ export function HealthPage() {
           <div class="text-xs text-slate-500 break-words">
             {hw.emergency_flushed_at_ms
               ? `Emergency Flush: ${formatDateTimeMs(hw.emergency_flushed_at_ms, locale.value)}`
-              : 'Sysfs /sys/class/thermal'}
+              : t.value('hostThermalSensorLabel')}
           </div>
         </div>
 
@@ -233,12 +233,12 @@ export function HealthPage() {
             <table class="w-full text-xs text-left">
               <thead>
                 <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                  <th class="px-4 py-2.5">Device</th>
-                  <th class="px-4 py-2.5">Model</th>
-                  <th class="px-4 py-2.5">Status</th>
-                  <th class="px-4 py-2.5">Temp</th>
-                  <th class="px-4 py-2.5">Power-On</th>
-                  <th class="px-4 py-2.5">Realloc/Note</th>
+                  <th class="px-4 py-2.5">{t.value('smartColDevice')}</th>
+                  <th class="px-4 py-2.5">{t.value('smartColModel')}</th>
+                  <th class="px-4 py-2.5">{t.value('smartColStatus')}</th>
+                  <th class="px-4 py-2.5">{t.value('smartColTemp')}</th>
+                  <th class="px-4 py-2.5">{t.value('smartColPowerOn')}</th>
+                  <th class="px-4 py-2.5">{t.value('smartColNote')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -267,7 +267,7 @@ export function HealthPage() {
                             ? t.value('smartWarning')
                             : d.status === 'failing'
                               ? t.value('smartFailing')
-                              : 'unavailable'}
+                              : t.value('smartUnavailableStatus')}
                       </span>
                     </td>
                     <td class="px-4 py-2.5 whitespace-nowrap tabular-nums">{d.temp_c != null ? `${d.temp_c}°C` : '—'}</td>

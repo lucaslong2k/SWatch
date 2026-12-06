@@ -32,7 +32,7 @@ export function LoginPage() {
       markSessionActive();
       await refreshSession({ force: true });
       if (!mustChangePassword.value) await refreshOverview();
-      pushToast('OK', 'info');
+      pushToast(t.value('loginSuccessToast'), 'info');
     } catch (err) {
       setError(err.message);
     } finally {

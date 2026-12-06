@@ -21,7 +21,7 @@ use crate::utils::api_response::AppError;
 use crate::utils::crypto_helper::decrypt_secret;
 use crate::utils::http_client::http_get_bytes_with_auth;
 use crate::utils::polygon_math::NormPoint;
-use crate::utils::ssrf_guard::validate_probe_url;
+use crate::utils::ssrf_guard::{format_url_host, validate_probe_url};
 use crate::utils::time_formatter::unix_now_ms;
 
 const SNAPSHOT_TTL_MS: i64 = 2_000;
@@ -135,7 +135,8 @@ pub async fn fetch_raw_camera_snapshot(state: &AppState, camera_id: i64) -> Resu
             let brand_low = brand.to_ascii_lowercase();
             if brand_low.contains("tp-link") || brand_low.contains("tapo") {
                 let port = rtsp_port.clamp(1, 65535);
-                format!("rtsp://{ip_address}:{port}/stream8")
+                let url_host = format_url_host(&ip_address);
+                format!("rtsp://{url_host}:{port}/stream8")
             } else {
                 return Err(AppError::NotFound(
                     "Camera không hỗ trợ chụp ảnh tĩnh trực tiếp (thiếu ONVIF Snapshot / luồng MJPEG)"

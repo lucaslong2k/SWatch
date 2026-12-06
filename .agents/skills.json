@@ -1,8 +1,0 @@
-{
-  "entries": [
-    {
-      "path": "/home/ubuntu/rust/.agents/skills",
-      "exclude": ["flutter-.*"]
-    }
-  ]
-}

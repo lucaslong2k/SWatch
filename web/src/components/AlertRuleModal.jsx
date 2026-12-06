@@ -88,7 +88,7 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
           body: payload,
         });
       }
-      pushToast('OK', 'info');
+      pushToast(t.value('savedSuccessToast'), 'info');
       onSaved();
     } catch (err) {
       pushToast(err.message, 'error');

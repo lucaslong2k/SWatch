@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { Plus, Video } from 'lucide-preact';
 import { MultiCamGrid } from '../components/MultiCamGrid.jsx';
 import { PtzJoystickPad } from '../components/PtzJoystickPad.jsx';
 import {
@@ -15,7 +16,7 @@ import { apiRequest } from '../utils/apiClient.js';
 import { translate } from '../utils/i18n.js';
 import { loadLiveLayoutProfile, saveLiveLayoutProfile } from '../utils/kioskProfile.js';
 import { createSingleFlight, startVisibilityAwareInterval } from '../utils/pollingScheduler.js';
-import { replaceRouteQuery, routeQuery } from '../utils/router.js';
+import { navigate, replaceRouteQuery, routeQuery } from '../utils/router.js';
 
 function parseCamQueryParam(queryObj) {
   const raw = queryObj?.cam;
@@ -29,6 +30,9 @@ export function LiveViewPage() {
   const initialProfile = loadLiveLayoutProfile();
   const initialCamFromUrl = parseCamQueryParam(routeQuery.value);
   const [layout, setLayout] = useState(initialProfile.layout);
+  const [userPinnedLayout, setUserPinnedLayout] = useState(
+    Boolean(initialProfile.userPinnedLayout),
+  );
   const [globalStream, setGlobalStream] = useState(initialProfile.globalStream);
   const [focusedCamId, setFocusedCamId] = useState(
     initialCamFromUrl || initialProfile.focusedCamId,
@@ -40,7 +44,7 @@ export function LiveViewPage() {
   const [expandedCamId, setExpandedCamId] = useState(initialCamFromUrl);
   const [ptzCam, setPtzCam] = useState(null);
   const [loading, setLoading] = useState(true);
-  const canUsePtz = ['admin', 'operator'].includes(authUser.value?.user?.role);
+  const canManage = ['admin', 'operator'].includes(authUser.value?.user?.role);
   const cameras = camerasList.value || [];
   const whepAvailable = Boolean(overviewData.value?.go2rtc_whep_available);
 
@@ -70,8 +74,9 @@ export function LiveViewPage() {
       globalStream,
       focusedCamId,
       kiosk: kioskMode.value,
+      userPinnedLayout,
     });
-  }, [layout, globalStream, focusedCamId, kioskMode.value]);
+  }, [layout, globalStream, focusedCamId, kioskMode.value, userPinnedLayout]);
 
   useEffect(() => {
     let active = true;
@@ -135,7 +140,13 @@ export function LiveViewPage() {
   const visibleCameras = expandedCamId
     ? cameras.filter((c) => c.id === expandedCamId)
     : cameras;
-  const activeLayout = expandedCamId ? '1x1' : layout;
+  const smartAutoLayout =
+    cameras.length <= 1 ? '1x1' : cameras.length <= 4 ? '2x2' : '3x3';
+  const activeLayout = expandedCamId
+    ? '1x1'
+    : userPinnedLayout
+      ? layout
+      : smartAutoLayout;
 
   return (
     <div class="space-y-4">
@@ -161,6 +172,7 @@ export function LiveViewPage() {
                   setExpandedCamId(null);
                   replaceRouteQuery({ cam: null });
                   setLayout(grid);
+                  setUserPinnedLayout(true);
                 }}
                 class={`h-full px-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   activeLayout === grid
@@ -196,37 +208,30 @@ export function LiveViewPage() {
             ))}
           </div>
 
-          <div class="h-9 inline-flex items-center rounded-xl border border-slate-200 dark:border-emerald-950/60 overflow-hidden bg-white dark:bg-[#111a15] p-0.5">
-            {[
-              { id: 'mse', label: t('streamModeMse') },
-              { id: 'whep', label: t('streamModeWhep') },
-            ].map((tp) => {
-              const isDisabled = tp.id === 'whep' && !whepAvailable;
-              return (
+          {whepAvailable && (
+            <div class="h-9 inline-flex items-center rounded-xl border border-slate-200 dark:border-emerald-950/60 overflow-hidden bg-white dark:bg-[#111a15] p-0.5">
+              {[
+                { id: 'mse', label: t('streamModeMse') },
+                { id: 'whep', label: t('streamModeWhep') },
+              ].map((tp) => (
                 <button
                   key={tp.id}
                   type="button"
-                  disabled={isDisabled}
-                  aria-disabled={isDisabled}
-                  title={isDisabled ? t('whepRequiresGo2rtcHint') : tp.label}
                   onClick={() => {
-                    if (isDisabled) return;
                     setWhepFallbackMap({});
                     setTransportMode(tp.id);
                   }}
-                  class={`h-full px-2.5 rounded-lg text-xs font-semibold transition ${
-                    isDisabled
-                      ? 'text-slate-400 dark:text-slate-500 opacity-50 cursor-not-allowed'
-                      : transportMode === tp.id
-                        ? 'bg-sky-600 text-white cursor-pointer'
-                        : 'text-slate-600 dark:text-slate-300 cursor-pointer'
+                  class={`h-full px-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    transportMode === tp.id
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {tp.label}
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
 
           <button
             type="button"
@@ -238,15 +243,37 @@ export function LiveViewPage() {
         </div>
       </div>
 
-      {!whepAvailable && !kioskMode.value && (
-        <div class="text-[11px] text-slate-500 dark:text-slate-400">
-          {t('whepRequiresGo2rtcHint')}
-        </div>
-      )}
-
       {loading ? (
         <div class="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
           {t('connectingStream')}
+        </div>
+      ) : cameras.length === 0 ? (
+        <div class="p-8 sm:p-10 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] text-center space-y-3">
+          <div class="w-11 h-11 mx-auto rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <Video class="w-5 h-5" />
+          </div>
+          <div class="space-y-1 max-w-md mx-auto">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">
+              {canManage ? t('noCameras') : t('cameraNoLiveAccess')}
+            </h2>
+            {canManage && (
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                {t('addFirstCameraDesc')}
+              </p>
+            )}
+          </div>
+          {canManage && (
+            <div class="pt-1">
+              <button
+                type="button"
+                onClick={() => navigate('/cameras?add=1')}
+                class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 transition cursor-pointer"
+              >
+                <Plus class="w-4 h-4" />
+                <span>{t('addFirstCameraBtn')}</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : visibleCameras.length === 0 ? (
         <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -260,7 +287,7 @@ export function LiveViewPage() {
           onSelectFocus={(id) => setFocusedCamId(id)}
           globalStream={globalStream}
           streamSeq={streamSeq}
-          transportMode={transportMode}
+          transportMode={whepAvailable ? transportMode : 'mse'}
           whepFallbackMap={whepFallbackMap}
           onWhepFallback={(camId, msg) => {
             setWhepFallbackMap((prev) => ({ ...prev, [camId]: true }));
@@ -278,14 +305,14 @@ export function LiveViewPage() {
             });
           }}
           onOpenPtz={
-            canUsePtz
+            canManage
               ? (cam) => setPtzCam((cur) => (cur?.id === cam.id ? null : cam))
               : undefined
           }
         />
       )}
 
-      {ptzCam && canUsePtz && (
+      {ptzCam && canManage && (
         <PtzJoystickPad camera={ptzCam} onClose={() => setPtzCam(null)} />
       )}
     </div>

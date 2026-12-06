@@ -12,10 +12,14 @@ use crate::modules::cameras::onvif_event_listener::{
     OnvifEventsTestResultDto, test_onvif_pullpoint_support,
 };
 use crate::utils::api_response::{ApiResponse, ApiResult, AppError};
-use crate::utils::ssrf_guard::{validate_probe_host, validate_scan_target};
+use crate::utils::ssrf_guard::{
+    ScanTargetSpec, format_url_host, parse_scan_target_specs, resolve_and_validate_probe_host,
+};
 
-use super::brand_rtsp_signatures::{RtspProbeOutcome, probe_brand_rtsp_detailed};
-use super::lan_port_scanner::{detect_auto_lan_ips, read_arp_table, scan_lan_hosts};
+use super::brand_rtsp_signatures::{RtspProbeOutcome, probe_brand_rtsp_host_detailed};
+use super::lan_port_scanner::{
+    ScanHostTarget, detect_auto_lan_ips, read_arp_table, scan_host_targets,
+};
 use super::onvif_soap_client::{OnvifProfileDto, probe_onvif_device};
 use super::ws_discovery::discover_ws_onvif;
 
@@ -114,39 +118,93 @@ pub async fn execute_lan_scan(
         .unwrap_or("auto");
 
     let arp = read_arp_table();
-    let targets = if target_str.eq_ignore_ascii_case("auto") {
+    let mut ip_to_display_host: HashMap<String, String> = HashMap::new();
+    let targets: Vec<ScanHostTarget> = if target_str.eq_ignore_ascii_case("auto") {
         detect_auto_lan_ips(&arp)
+            .into_iter()
+            .map(|ip| ScanHostTarget {
+                display_host: ip.to_string(),
+                ip: IpAddr::V4(ip),
+            })
+            .collect()
     } else {
-        validate_scan_target(target_str)?
+        let specs = parse_scan_target_specs(target_str)?;
+        let mut resolved = Vec::with_capacity(specs.len());
+        for spec in specs {
+            match spec {
+                ScanTargetSpec::Ipv4(v4) => resolved.push(ScanHostTarget {
+                    display_host: v4.to_string(),
+                    ip: IpAddr::V4(v4),
+                }),
+                ScanTargetSpec::Ipv6(v6) => resolved.push(ScanHostTarget {
+                    display_host: v6.to_string(),
+                    ip: IpAddr::V6(v6),
+                }),
+                ScanTargetSpec::Hostname(host) => {
+                    let (clean_host, ips) = resolve_and_validate_probe_host(&host).await?;
+                    for ip in ips {
+                        ip_to_display_host.insert(ip.to_string(), clean_host.clone());
+                        resolved.push(ScanHostTarget {
+                            display_host: clean_host.clone(),
+                            ip,
+                        });
+                    }
+                }
+            }
+        }
+        resolved
     };
 
     let timeout_ms = tcp_timeout_ms.clamp(150, 5_000);
     let (ws_devices, lan_hosts) = tokio::join!(
         discover_ws_onvif(Duration::from_millis(1200)),
-        scan_lan_hosts(targets, &arp, Duration::from_millis(timeout_ms)),
+        scan_host_targets(targets, &arp, Duration::from_millis(timeout_ms)),
     );
 
     let mut by_ip: HashMap<String, DiscoveredDeviceDto> = HashMap::new();
     for host in lan_hosts {
-        by_ip.insert(
-            host.ip.clone(),
-            DiscoveredDeviceDto {
-                ip: host.ip,
-                mac: host.mac,
-                brand_hint: host.brand_hint,
-                open_ports: host.open_ports,
+        let entry = by_ip
+            .entry(host.ip.clone())
+            .or_insert_with(|| DiscoveredDeviceDto {
+                ip: host.ip.clone(),
+                mac: None,
+                brand_hint: None,
+                open_ports: Vec::new(),
                 onvif_xaddr: None,
-                rtsp_port: host.rtsp_port,
-                onvif_port: host.onvif_port,
-                banner: host.banner,
-            },
-        );
+                rtsp_port: None,
+                onvif_port: None,
+                banner: None,
+            });
+        for p in host.open_ports {
+            if !entry.open_ports.contains(&p) {
+                entry.open_ports.push(p);
+            }
+        }
+        if entry.mac.is_none() {
+            entry.mac = host.mac;
+        }
+        if entry.brand_hint.is_none() {
+            entry.brand_hint = host.brand_hint;
+        }
+        if entry.rtsp_port.is_none() {
+            entry.rtsp_port = host.rtsp_port;
+        }
+        if entry.onvif_port.is_none() {
+            entry.onvif_port = host.onvif_port;
+        }
+        if entry.banner.is_none() {
+            entry.banner = host.banner;
+        }
     }
     for ws in ws_devices {
-        let entry = by_ip.entry(ws.ip.clone()).or_insert_with(|| {
+        let display_key = ip_to_display_host
+            .get(&ws.ip)
+            .cloned()
+            .unwrap_or_else(|| ws.ip.clone());
+        let entry = by_ip.entry(display_key.clone()).or_insert_with(|| {
             let mac_info = arp.get(&ws.ip);
             DiscoveredDeviceDto {
-                ip: ws.ip.clone(),
+                ip: display_key,
                 mac: mac_info.map(|(m, _)| m.clone()),
                 brand_hint: mac_info.and_then(|(_, b)| b.clone()),
                 open_ports: vec![554, 80],
@@ -170,7 +228,7 @@ pub async fn execute_lan_scan(
 pub async fn execute_camera_probe(
     req: &ProbeRequest,
 ) -> Result<(ProbeResponseDto, &'static str), AppError> {
-    let safe_ip = validate_probe_host(&req.ip)?;
+    let (safe_host, resolved_ips) = resolve_and_validate_probe_host(&req.ip).await?;
     let username = req.username.as_deref().unwrap_or("");
     let password = req.password.as_deref().unwrap_or("");
     let rtsp_port = req.rtsp_port.unwrap_or(554);
@@ -180,7 +238,7 @@ pub async fn execute_camera_probe(
     let mut saw_onvif_unauth = false;
 
     for port in candidate_ports {
-        match probe_onvif_device(&safe_ip, port, username, password).await {
+        match probe_onvif_device(&safe_host, port, username, password).await {
             Ok(onvif) if onvif.main_rtsp_url.is_some() => {
                 return Ok((
                     ProbeResponseDto {
@@ -213,32 +271,39 @@ pub async fn execute_camera_probe(
     }
 
     let mut saw_rtsp_unauth = false;
-    if let Ok(parsed_ip) = safe_ip.parse::<IpAddr>() {
-        match probe_brand_rtsp_detailed(parsed_ip, rtsp_port, brand_hint, username, password).await {
-            RtspProbeOutcome::Matched(matched) => {
-                return Ok((
-                    ProbeResponseDto {
-                        tier_used: "brand_rtsp".to_string(),
-                        brand: matched.brand,
-                        model: String::new(),
-                        onvif_xaddr: None,
-                        ptz_xaddr: None,
-                        events_xaddr: None,
-                        main_rtsp_url: Some(matched.main_rtsp_url),
-                        sub_rtsp_url: matched.sub_rtsp_url,
-                        snapshot_url: None,
-                        has_ptz: false,
-                        has_audio: false,
-                        profiles: Vec::new(),
-                    },
-                    "Đã đối chiếu đường dẫn RTSP theo hãng (Tầng 3)",
-                ));
-            }
-            RtspProbeOutcome::AuthFailed { .. } => {
-                saw_rtsp_unauth = true;
-            }
-            RtspProbeOutcome::NotFound => {}
+    match probe_brand_rtsp_host_detailed(
+        &safe_host,
+        &resolved_ips,
+        rtsp_port,
+        brand_hint,
+        username,
+        password,
+    )
+    .await
+    {
+        RtspProbeOutcome::Matched(matched) => {
+            return Ok((
+                ProbeResponseDto {
+                    tier_used: "brand_rtsp".to_string(),
+                    brand: matched.brand,
+                    model: String::new(),
+                    onvif_xaddr: None,
+                    ptz_xaddr: None,
+                    events_xaddr: None,
+                    main_rtsp_url: Some(matched.main_rtsp_url),
+                    sub_rtsp_url: matched.sub_rtsp_url,
+                    snapshot_url: None,
+                    has_ptz: false,
+                    has_audio: false,
+                    profiles: Vec::new(),
+                },
+                "Đã đối chiếu đường dẫn RTSP theo hãng (Tầng 3)",
+            ));
         }
+        RtspProbeOutcome::AuthFailed { .. } => {
+            saw_rtsp_unauth = true;
+        }
+        RtspProbeOutcome::NotFound => {}
     }
 
     if saw_onvif_unauth || saw_rtsp_unauth {
@@ -306,11 +371,11 @@ pub async fn handle_test_onvif_events(
     let endpoint = if let Some(ex) = req.events_xaddr.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         ex.to_string()
     } else if let Some(raw_ip) = req.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let safe_ip = validate_probe_host(raw_ip)?;
+        let (safe_host, _resolved_ips) = resolve_and_validate_probe_host(raw_ip).await?;
         let candidate_ports = build_onvif_candidate_ports(req.onvif_port);
         let mut found_xaddr = None;
         for port in &candidate_ports {
-            if let Ok(probed) = probe_onvif_device(&safe_ip, *port, username, password).await
+            if let Ok(probed) = probe_onvif_device(&safe_host, *port, username, password).await
                 && let Some(ex) = probed.events_xaddr
             {
                 found_xaddr = Some(ex);
@@ -318,7 +383,8 @@ pub async fn handle_test_onvif_events(
             }
         }
         let fallback_port = candidate_ports.first().copied().unwrap_or(80);
-        found_xaddr.unwrap_or_else(|| format!("http://{safe_ip}:{fallback_port}/onvif/event_service"))
+        let host_fmt = format_url_host(&safe_host);
+        found_xaddr.unwrap_or_else(|| format!("http://{host_fmt}:{fallback_port}/onvif/event_service"))
     } else {
         return Err(AppError::BadRequest(
             "Cần cung cấp events_xaddr hoặc địa chỉ IP camera để kiểm tra ONVIF Events".into(),

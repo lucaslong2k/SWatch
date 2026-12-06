@@ -923,6 +923,8 @@ async fn whep_proxies_real_go2rtc_offer_delete_respects_u1_ttl_and_exposes_overv
     let ov1_json: Value =
         serde_json::from_slice(&ov1.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(ov1_json["data"]["go2rtc_whep_available"], false);
+    assert!(ov1_json["data"]["ffmpeg_available"].is_boolean());
+    assert_eq!(ov1_json["data"]["offsite_s3_enabled"], false);
 
     let put_hits = Arc::new(AtomicUsize::new(0));
     let post_hits = Arc::new(AtomicUsize::new(0));
@@ -1090,5 +1092,132 @@ a=ice-pwd:password1234567890123456\r\n";
     );
 
     mock_handle.abort();
+    state.writer.shutdown().await;
+}
+
+#[tokio::test]
+async fn system_overview_capabilities_and_camera_host_port_update_work() {
+    let (_dir, state, app, jwt) = setup_test_app().await;
+    let cam_id = insert_camera(&state, "TailscaleCam", "retina", "always");
+    let now_ms = unix_now_ms();
+
+    // 1. Overview exposes ffmpeg_available (bool) and offsite_s3_enabled (false -> true when enabled)
+    let ov_before = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/system/overview")
+                .header("authorization", format!("Bearer {jwt}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ov_before.status(), StatusCode::OK);
+    let ov_before_json: Value =
+        serde_json::from_slice(&ov_before.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(ov_before_json["data"]["ffmpeg_available"].is_boolean());
+    assert_eq!(ov_before_json["data"]["offsite_s3_enabled"], false);
+
+    state
+        .writer
+        .exec_immediate(move |conn| {
+            conn.execute(
+                "INSERT INTO plugins(name, plugin_type, enabled, endpoint_url, config_enc_json, timeout_ms, updated_at) \
+                 VALUES('Mock S3', 's3_offsite', 1, 'http://192.168.1.200:9000', '{}', 5000, ?1)",
+                params![now_ms],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let ov_after = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/system/overview")
+                .header("authorization", format!("Bearer {jwt}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ov_after.status(), StatusCode::OK);
+    let ov_after_json: Value =
+        serde_json::from_slice(&ov_after.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(ov_after_json["data"]["ffmpeg_available"].is_boolean());
+    assert_eq!(ov_after_json["data"]["offsite_s3_enabled"], true);
+
+    // 2. PUT /api/v1/cameras/:id rejects unsafe public IP and out-of-range ports
+    let bad_ip = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/cameras/{cam_id}"))
+                .header("authorization", format!("Bearer {jwt}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "ip_address": "8.8.8.8" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_ip.status(), StatusCode::FORBIDDEN);
+
+    let bad_port = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/cameras/{cam_id}"))
+                .header("authorization", format!("Bearer {jwt}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "onvif_port": 70000 }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_port.status(), StatusCode::BAD_REQUEST);
+
+    // 3. PUT /api/v1/cameras/:id updates ip_address, onvif_port, rtsp_port, brand, model cleanly
+    let update_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/cameras/{cam_id}"))
+                .header("authorization", format!("Bearer {jwt}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "ip_address": "192-168-1-61-via-1",
+                        "onvif_port": 2020,
+                        "rtsp_port": 554,
+                        "brand": "TP-Link",
+                        "model": "Tapo C200",
+                        "main_rtsp_url": "rtsp://192-168-1-61-via-1:554/stream1",
+                        "enabled": false
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(update_resp.status(), StatusCode::OK);
+    let updated: Value =
+        serde_json::from_slice(&update_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(updated["data"]["ip_address"], "192-168-1-61-via-1");
+    assert_eq!(updated["data"]["onvif_port"], 2020);
+    assert_eq!(updated["data"]["rtsp_port"], 554);
+    assert_eq!(updated["data"]["brand"], "TP-Link");
+    assert_eq!(updated["data"]["model"], "Tapo C200");
+    assert_eq!(
+        updated["data"]["main_rtsp_url"],
+        "rtsp://192-168-1-61-via-1:554/stream1"
+    );
+
     state.writer.shutdown().await;
 }

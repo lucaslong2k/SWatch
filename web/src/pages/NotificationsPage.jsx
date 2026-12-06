@@ -11,6 +11,7 @@ import {
 } from '../state/appStore.js';
 import { ChannelModal } from '../components/ChannelModal.jsx';
 import { AlertRuleModal } from '../components/AlertRuleModal.jsx';
+import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
 
 export function NotificationsPage() {
   const [activeTab, setActiveTab] = useState('channels'); // 'channels' | 'rules'
@@ -19,6 +20,9 @@ export function NotificationsPage() {
   const [testingId, setTestingId] = useState(null);
   const [modalChannel, setModalChannel] = useState(null); // null | 'new' | obj
   const [modalRule, setModalRule] = useState(null); // null | 'new' | obj
+  const [confirmDeleteChannel, setConfirmDeleteChannel] = useState(null);
+  const [confirmDeleteRule, setConfirmDeleteRule] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadAll = async () => {
     setLoading(true);
@@ -54,12 +58,16 @@ export function NotificationsPage() {
   };
 
   const handleDeleteChannel = async (ch) => {
+    setDeleting(true);
     try {
       await apiRequest(`/api/v1/notifications/channels/${ch.id}`, { method: 'DELETE' });
-      pushToast('OK', 'info');
+      setConfirmDeleteChannel(null);
+      pushToast(t.value('channelDeletedToast'), 'info');
       await refreshNotificationChannels();
     } catch (err) {
       pushToast(err.message, 'error');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -76,12 +84,16 @@ export function NotificationsPage() {
   };
 
   const handleDeleteRule = async (r) => {
+    setDeleting(true);
     try {
       await apiRequest(`/api/v1/notifications/rules/${r.id}`, { method: 'DELETE' });
-      pushToast('OK', 'info');
+      setConfirmDeleteRule(null);
+      pushToast(t.value('ruleDeletedToast'), 'info');
       await refreshAlertRules();
     } catch (err) {
       pushToast(err.message, 'error');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -149,7 +161,7 @@ export function NotificationsPage() {
       </div>
 
       {loading && channels.length === 0 && rules.length === 0 ? (
-        <div class="p-8 text-center text-sm text-slate-500">Loading...</div>
+        <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
       ) : activeTab === 'channels' ? (
         channels.length === 0 ? (
           <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -183,7 +195,7 @@ export function NotificationsPage() {
                         : 'bg-slate-500/15 text-slate-500'
                     }`}
                   >
-                    {ch.enabled ? 'Active' : 'Disabled'}
+                    {ch.enabled ? t.value('statusActiveLabel') : t.value('statusDisabledLabel')}
                   </span>
                 </div>
 
@@ -205,15 +217,15 @@ export function NotificationsPage() {
                     class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
                   >
                     <Edit3 class="w-3.5 h-3.5" />
-                    <span>{t.value('editCameraBtn')}</span>
+                    <span>{t.value('editBtn')}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteChannel(ch)}
+                    onClick={() => setConfirmDeleteChannel(ch)}
                     class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                   >
                     <Trash2 class="w-3.5 h-3.5" />
-                    <span>{t.value('deleteCam')}</span>
+                    <span>{t.value('deleteBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -284,15 +296,15 @@ export function NotificationsPage() {
                   class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
                 >
                   <Edit3 class="w-3.5 h-3.5" />
-                  <span>{t.value('editCameraBtn')}</span>
+                  <span>{t.value('editBtn')}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDeleteRule(r)}
+                  onClick={() => setConfirmDeleteRule(r)}
                   class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
-                  <span>{t.value('deleteCam')}</span>
+                  <span>{t.value('deleteBtn')}</span>
                 </button>
               </div>
             </div>
@@ -323,6 +335,32 @@ export function NotificationsPage() {
           }}
         />
       )}
+
+      <ConfirmActionModal
+        open={Boolean(confirmDeleteChannel)}
+        title={t.value('confirmDeleteChannelTitle')}
+        message={t.value('confirmDeleteChannelMsg')}
+        itemLabel={confirmDeleteChannel?.name || ''}
+        confirmLabel={t.value('deleteBtn')}
+        cancelLabel={t.value('cancel')}
+        tone="danger"
+        busy={deleting}
+        onCancel={() => setConfirmDeleteChannel(null)}
+        onConfirm={() => confirmDeleteChannel && handleDeleteChannel(confirmDeleteChannel)}
+      />
+
+      <ConfirmActionModal
+        open={Boolean(confirmDeleteRule)}
+        title={t.value('confirmDeleteRuleTitle')}
+        message={t.value('confirmDeleteRuleMsg')}
+        itemLabel={confirmDeleteRule?.name || ''}
+        confirmLabel={t.value('deleteBtn')}
+        cancelLabel={t.value('cancel')}
+        tone="danger"
+        busy={deleting}
+        onCancel={() => setConfirmDeleteRule(null)}
+        onConfirm={() => confirmDeleteRule && handleDeleteRule(confirmDeleteRule)}
+      />
     </div>
   );
 }

@@ -12,7 +12,9 @@ use url::Url;
 use crate::utils::api_response::AppError;
 use crate::utils::crypto_helper::random_alphanumeric;
 use crate::utils::http_client::{build_digest_auth_header, send_http_request};
-use crate::utils::ssrf_guard::validate_probe_url;
+use crate::utils::ssrf_guard::{
+    format_url_host, resolve_and_validate_probe_host, validate_probe_url,
+};
 use crate::utils::time_formatter::{format_iso8601_utc, unix_now_secs};
 
 const SOAP_NS: &str = r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl">"#;
@@ -101,6 +103,10 @@ pub async fn send_onvif_soap_with_timeout(
     timeout: Duration,
 ) -> Result<String, AppError> {
     let url = validate_probe_url(xaddr)?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| AppError::BadRequest("URL ONVIF thiếu địa chỉ máy chủ".into()))?;
+    let _ = resolve_and_validate_probe_host(host).await?;
     let envelope = build_soap_envelope(username, password, body_inner);
     let headers = vec![(
         "content-type".to_string(),
@@ -449,25 +455,33 @@ pub fn select_best_profile_streams(
     (main_rtsp_url, sub_rtsp_url, snapshot_url)
 }
 
-fn rewrite_xaddr_host(base_ip: &str, base_port: u16, raw_xaddr: &str) -> String {
-    if let Ok(mut parsed) = Url::parse(raw_xaddr) {
-        let _ = parsed.set_host(Some(base_ip));
-        if parsed.port().is_none() {
-            let _ = parsed.set_port(Some(base_port));
+/// Rewrites the host of a camera-returned ONVIF/RTSP/snapshot URI to `base_host`
+/// (wrapping IPv6 literals via [`format_url_host`]), preserving any explicit port, path,
+/// and query string while only applying `fallback_port` when `raw_uri` has no explicit port.
+pub fn rewrite_uri_host(base_host: &str, fallback_port: Option<u16>, raw_uri: &str) -> String {
+    let trimmed = raw_uri.trim();
+    let url_host = format_url_host(base_host);
+    if let Ok(mut parsed) = Url::parse(trimmed) {
+        let _ = parsed.set_host(Some(&url_host));
+        if parsed.port().is_none()
+            && let Some(port) = fallback_port
+        {
+            let _ = parsed.set_port(Some(port));
         }
         return parsed.to_string();
     }
-    format!("http://{base_ip}:{base_port}/onvif/media_service")
+    trimmed.to_string()
 }
 
-/// Executes full Tier 2 ONVIF SOAP probing against a camera IP/port.
+/// Executes full Tier 2 ONVIF SOAP probing against a camera host/IP and port.
 pub async fn probe_onvif_device(
     ip: &str,
     port: u16,
     username: &str,
     password: &str,
 ) -> Result<OnvifProbeOutcome, AppError> {
-    let device_xaddr = format!("http://{ip}:{port}/onvif/device_service");
+    let url_host = format_url_host(ip);
+    let device_xaddr = format!("http://{url_host}:{port}/onvif/device_service");
     let info_xml = send_onvif_soap(
         &device_xaddr,
         username,
@@ -500,10 +514,12 @@ pub async fn probe_onvif_device(
 
     let media_xaddr = caps
         .media_xaddr
-        .map(|u| rewrite_xaddr_host(ip, port, &u))
-        .unwrap_or_else(|| format!("http://{ip}:{port}/onvif/media_service"));
-    let ptz_xaddr = caps.ptz_xaddr.map(|u| rewrite_xaddr_host(ip, port, &u));
-    let events_xaddr = caps.events_xaddr.map(|u| rewrite_xaddr_host(ip, port, &u));
+        .map(|u| rewrite_uri_host(ip, Some(port), &u))
+        .unwrap_or_else(|| format!("http://{url_host}:{port}/onvif/media_service"));
+    let ptz_xaddr = caps.ptz_xaddr.map(|u| rewrite_uri_host(ip, Some(port), &u));
+    let events_xaddr = caps
+        .events_xaddr
+        .map(|u| rewrite_uri_host(ip, Some(port), &u));
 
     let profiles_xml = send_onvif_soap(&media_xaddr, username, password, "<trt:GetProfiles/>").await?;
     let parsed_profiles = parse_media_profiles(&profiles_xml);
@@ -524,7 +540,8 @@ pub async fn probe_onvif_device(
         let rtsp_url = send_onvif_soap(&media_xaddr, username, password, &stream_req)
             .await
             .ok()
-            .and_then(|xml| extract_first_tag_value(&xml, "Uri"));
+            .and_then(|xml| extract_first_tag_value(&xml, "Uri"))
+            .map(|uri| rewrite_uri_host(ip, None, &uri));
 
         let snap_req = format!(
             "<trt:GetSnapshotUri><trt:ProfileToken>{}</trt:ProfileToken></trt:GetSnapshotUri>",
@@ -533,7 +550,8 @@ pub async fn probe_onvif_device(
         let snapshot_url = send_onvif_soap(&media_xaddr, username, password, &snap_req)
             .await
             .ok()
-            .and_then(|xml| extract_first_tag_value(&xml, "Uri"));
+            .and_then(|xml| extract_first_tag_value(&xml, "Uri"))
+            .map(|uri| rewrite_uri_host(ip, None, &uri));
 
         out_profiles.push(OnvifProfileDto {
             token: p.token,

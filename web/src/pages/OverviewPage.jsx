@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
-import { ArrowUpCircle, Download, RefreshCw, ShieldAlert } from 'lucide-preact';
+import { ArrowUpCircle, Download, Plus, RefreshCw, ShieldAlert, Video } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
 import { formatBitrate, formatBytes, formatMbToGb } from '../utils/formatters.js';
 import { startVisibilityAwareInterval } from '../utils/pollingScheduler.js';
+import { navigate } from '../utils/router.js';
 import {
   authUser,
   locale,
@@ -21,6 +22,7 @@ export function OverviewPage() {
   const [applyingUpdate, setApplyingUpdate] = useState(false);
 
   const isAdmin = authUser.value?.user?.role === 'admin';
+  const canManage = ['admin', 'operator'].includes(authUser.value?.user?.role);
 
   useEffect(() => {
     return startVisibilityAwareInterval(refreshOverview, 5000, {
@@ -243,13 +245,41 @@ export function OverviewPage() {
       <div class="p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-3">
         <h2 class="font-bold text-sm text-slate-900 dark:text-white">{t.value('camerasOnline')}</h2>
         {cameras.length === 0 ? (
-          <div class="text-xs text-slate-500 py-4">{t.value('noCameras')}</div>
+          <div class="p-6 rounded-xl border border-dashed border-slate-300 dark:border-emerald-950/70 text-center space-y-2.5">
+            <div class="w-10 h-10 mx-auto rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <Video class="w-5 h-5" />
+            </div>
+            <div class="space-y-1 max-w-md mx-auto">
+              <div class="text-sm font-semibold text-slate-900 dark:text-white">
+                {t.value('noCameras')}
+              </div>
+              {canManage && (
+                <p class="text-xs text-slate-500 dark:text-slate-400">
+                  {t.value('addFirstCameraDesc')}
+                </p>
+              )}
+            </div>
+            {canManage && (
+              <div class="pt-1">
+                <button
+                  type="button"
+                  onClick={() => navigate('/cameras?add=1')}
+                  class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 transition cursor-pointer"
+                >
+                  <Plus class="w-4 h-4" />
+                  <span>{t.value('addFirstCameraBtn')}</span>
+                </button>
+              </div>
+            )}
+          </div>
         ) : (
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             {cameras.map((cam) => (
-              <div
+              <button
                 key={cam.id}
-                class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
+                type="button"
+                onClick={() => navigate(`/live?cam=${cam.id}`)}
+                class="w-full text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 hover:bg-emerald-500/[0.04] focus:outline-none focus:ring-2 focus:ring-emerald-500/40 transition flex items-center justify-between gap-3 cursor-pointer"
               >
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
@@ -269,7 +299,7 @@ export function OverviewPage() {
                   </div>
                   <div class="text-[11px] text-slate-400">{cam.record_mode}</div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         )}

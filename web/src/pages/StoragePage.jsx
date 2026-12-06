@@ -18,6 +18,7 @@ import { formatBytes } from '../utils/formatters.js';
 import { authUser, pushToast, refreshStorageVolumes, storageVolumes, t } from '../state/appStore.js';
 import { DiskSafetyBar } from '../components/DiskSafetyBar.jsx';
 import { StorageGrantBox } from '../components/StorageGrantBox.jsx';
+import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
 
 const EMPTY_FORM = {
   name: '',
@@ -68,6 +69,8 @@ export function StoragePage() {
   const [defaultError, setDefaultError] = useState('');
   const [defaultGrantCommand, setDefaultGrantCommand] = useState('');
   const [settingDefault, setSettingDefault] = useState(false);
+  const [confirmDeleteVol, setConfirmDeleteVol] = useState(null);
+  const [deletingVol, setDeletingVol] = useState(false);
 
   const loadVolumes = async () => {
     setLoading(true);
@@ -182,7 +185,7 @@ export function StoragePage() {
         });
       }
       setModalVol(null);
-      pushToast('OK', 'info');
+      pushToast(t.value('volumeSavedToast'), 'info');
       await loadVolumes();
     } catch (err) {
       if (err.code === STORAGE_PERMISSION_REQUIRED_CODE && err.grantCommand) {
@@ -240,12 +243,16 @@ export function StoragePage() {
   };
 
   const handleDelete = async (vol) => {
+    setDeletingVol(true);
     try {
       await apiRequest(`/api/v1/storage/volumes/${vol.id}`, { method: 'DELETE' });
-      pushToast('OK', 'info');
+      setConfirmDeleteVol(null);
+      pushToast(t.value('volumeDeletedToast'), 'info');
       await loadVolumes();
     } catch (err) {
       pushToast(err.message, 'error');
+    } finally {
+      setDeletingVol(false);
     }
   };
 
@@ -284,7 +291,7 @@ export function StoragePage() {
       </div>
 
       {loading && volumes.length === 0 ? (
-        <div class="p-8 text-center text-sm text-slate-500">Loading...</div>
+        <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
       ) : (
         <div class="space-y-4">
           {volumes.map((vol) => (
@@ -349,7 +356,7 @@ export function StoragePage() {
                   {!vol.is_default && (
                     <button
                       type="button"
-                      onClick={() => handleDelete(vol)}
+                      onClick={() => setConfirmDeleteVol(vol)}
                       class="h-8 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 sm:ml-auto cursor-pointer"
                     >
                       <Trash2 class="w-3.5 h-3.5" />
@@ -511,7 +518,7 @@ export function StoragePage() {
 
                   {browserOpen && (
                     <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b110e] space-y-2.5">
-                      {browseLoading && <div class="text-slate-500">Loading...</div>}
+                      {browseLoading && <div class="text-slate-500">{t.value('loadingLabel')}</div>}
                       {browseError && (
                         <div class="text-rose-600 dark:text-rose-400 break-words">{browseError}</div>
                       )}
@@ -789,6 +796,21 @@ export function StoragePage() {
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        open={Boolean(confirmDeleteVol)}
+        title={t.value('confirmDeleteVolumeTitle')}
+        message={t.value('confirmDeleteVolumeMsg')}
+        itemLabel={
+          confirmDeleteVol ? `${confirmDeleteVol.name} (${confirmDeleteVol.mount_path})` : ''
+        }
+        confirmLabel={t.value('deleteVolumeBtn')}
+        cancelLabel={t.value('cancel')}
+        tone="danger"
+        busy={deletingVol}
+        onCancel={() => setConfirmDeleteVol(null)}
+        onConfirm={() => confirmDeleteVol && handleDelete(confirmDeleteVol)}
+      />
     </div>
   );
 }

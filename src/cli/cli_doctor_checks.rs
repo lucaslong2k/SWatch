@@ -1,12 +1,13 @@
 use std::ffi::CStr;
 use std::fs::{self, OpenOptions};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::config::hardware_profile::HardwareProfile;
 use crate::modules::storage::storage_pool::query_disk_space;
 use crate::utils::executable_finder::find_in_path;
+use crate::utils::ssrf_guard::is_probe_ip_safe;
 
 use super::cli_doctor::{CheckStatus, DoctorCheck, DoctorContext};
 use super::cli_readonly_db::open_readonly_pool_optional;
@@ -664,13 +665,19 @@ fn check_camera_connectivity(ctx: &DoctorContext) -> DoctorCheck {
             .iter()
             .map(|(name, ip, port)| {
                 scope.spawn(move || {
-                    let reachable =
-                        format!("{ip}:{port}")
-                            .parse::<SocketAddr>()
-                            .is_ok_and(|addr| {
-                                TcpStream::connect_timeout(&addr, CAMERA_CONNECT_TIMEOUT).is_ok()
-                            });
-                    (!reachable).then(|| format!("{name} ({ip}:{port})"))
+                    let clean_host = ip.trim().trim_start_matches('[').trim_end_matches(']');
+                    let reachable = (clean_host, *port)
+                        .to_socket_addrs()
+                        .ok()
+                        .is_some_and(|addrs| {
+                            addrs
+                                .filter(|addr| is_probe_ip_safe(addr.ip()))
+                                .any(|addr| {
+                                    TcpStream::connect_timeout(&addr, CAMERA_CONNECT_TIMEOUT)
+                                        .is_ok()
+                                })
+                        });
+                    (!reachable).then(|| format!("{name} ({clean_host}:{port})"))
                 })
             })
             .collect();

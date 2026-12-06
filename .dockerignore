@@ -3,8 +3,12 @@ target/
 dist/
 .git/
 .github/
+.agent/
+.agents/
 .specify/
 specs/
+SWATCH-ROADMAP.md
+SYSTEM_DEPS.md
 tests/
 
 # Runtime data & local recordings
