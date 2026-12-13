@@ -13,6 +13,7 @@ import {
 import { apiRequest } from '../utils/apiClient.js';
 import { formatDateTimeMs } from '../utils/formatters.js';
 import { startVisibilityAwareInterval } from '../utils/pollingScheduler.js';
+import { localizeSmartReport } from '../utils/statusLocalizer.js';
 import { authUser, hardwareHealth, locale, pushToast, refreshHardwareHealth, t } from '../state/appStore.js';
 
 function MiniSparkline({ values, color = '#10b981', maxVal = 100 }) {
@@ -196,11 +197,11 @@ export function HealthPage() {
             />
           </div>
           <div class="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-            {hw.cpu_temp_c != null ? `${hw.cpu_temp_c}°C` : 'N/A'}
+            {hw.cpu_temp_c != null ? `${hw.cpu_temp_c}°C` : t.value('notAvailableShort')}
           </div>
           <div class="text-xs text-slate-500 break-words">
             {hw.emergency_flushed_at_ms
-              ? `Emergency Flush: ${formatDateTimeMs(hw.emergency_flushed_at_ms, locale.value)}`
+              ? `${t.value('emergencyFlushLabel')}: ${formatDateTimeMs(hw.emergency_flushed_at_ms, locale.value)}`
               : t.value('hostThermalSensorLabel')}
           </div>
         </div>
@@ -212,8 +213,10 @@ export function HealthPage() {
           </div>
           <MiniSparkline values={cpuSeries} color="#10b981" maxVal={100} />
           <div class="text-[11px] text-slate-500 tabular-nums">
-            {samples.length} samples • Last RAM:{' '}
-            {ramSeries.length > 0 ? `${Math.round(ramSeries[ramSeries.length - 1])} MB` : '—'}
+            {t.value('healthSamplesSummary', {
+              count: samples.length,
+              ram: ramSeries.length > 0 ? `${Math.round(ramSeries[ramSeries.length - 1])} MB` : '—',
+            })}
           </div>
         </div>
       </div>
@@ -224,7 +227,9 @@ export function HealthPage() {
           <h2 class="font-bold text-sm text-slate-900 dark:text-white">
             {t.value('smartDiskTableTitle')}
           </h2>
-          <span class="text-xs text-slate-500 tabular-nums">{(hw.smart_disks || []).length} disk(s)</span>
+          <span class="text-xs text-slate-500 tabular-nums">
+            {t.value('smartDiskCount', { count: (hw.smart_disks || []).length })}
+          </span>
         </div>
         {(hw.smart_disks || []).length === 0 ? (
           <div class="p-6 text-center text-xs text-slate-500">{t.value('smartUnavailableMsg')}</div>
@@ -275,8 +280,10 @@ export function HealthPage() {
                       {d.power_on_hours != null ? `${d.power_on_hours}h` : '—'}
                     </td>
                     <td class="px-4 py-2.5 text-slate-500 max-w-xs truncate">
-                      {d.reallocated_sectors != null ? `Sectors: ${d.reallocated_sectors} ` : ''}
-                      {d.message || 'OK'}
+                      {d.reallocated_sectors != null
+                        ? `${t.value('smartSectorsLabel', { count: d.reallocated_sectors })} • `
+                        : ''}
+                      {localizeSmartReport(d, locale.value)}
                     </td>
                   </tr>
                 ))}

@@ -164,7 +164,7 @@ export function CameraWizardStep1Scan({
                       {dev.ip}
                     </div>
                     <div class="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {dev.brand_hint || 'IP Camera'}
+                      {dev.brand_hint || t.value('ipCameraDefaultLabel')}
                       {dev.open_ports?.length ? ` • ${(dev.open_ports || []).join(', ')}` : ''}
                     </div>
                   </div>

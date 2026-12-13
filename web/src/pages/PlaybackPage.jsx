@@ -27,7 +27,7 @@ import {
 } from '../utils/playbackHelpers.js';
 
 export function PlaybackPage() {
-  const t = (k) => translate(locale.value, k);
+  const t = (k, params = null) => translate(locale.value, k, params);
   const videoRef = useRef(null);
   const wavAudioRef = useRef(null);
   const latestVideoUrlRef = useRef('');
@@ -500,7 +500,7 @@ export function PlaybackPage() {
           <input
             id="playback-date"
             name="playback_date"
-            aria-label="Date"
+            aria-label={t('dateLabel')}
             type="date"
             value={dateStr}
             onInput={(e) => handleDateChange(e.target.value)}
@@ -759,10 +759,11 @@ export function PlaybackPage() {
               >
                 <div class="min-w-0">
                   <span class="font-semibold text-slate-900 dark:text-white">
-                    {link.camera_name || `Cam #${link.camera_id}`}
+                    {link.camera_name || t('cameraNumberLabel', { id: link.camera_id })}
                   </span>
                   <span class="text-slate-500 ml-2">
-                    {formatDateTimeMs(link.start_time_ms)} → {formatDateTimeMs(link.end_time_ms)}
+                    {formatDateTimeMs(link.start_time_ms, locale.value)} →{' '}
+                    {formatDateTimeMs(link.end_time_ms, locale.value)}
                   </span>
                   {link.has_password && <span class="ml-2">🔒</span>}
                 </div>
@@ -782,7 +783,7 @@ export function PlaybackPage() {
       {showShareModal && selectedCamId && (
         <ShareLinkModal
           cameraId={selectedCamId}
-          cameraName={selectedCam?.name || `Camera #${selectedCamId}`}
+          cameraName={selectedCam?.name || t('cameraNumberLabel', { id: selectedCamId })}
           fromMs={exportFromMs}
           toMs={exportToMs}
           onClose={() => setShowShareModal(false)}

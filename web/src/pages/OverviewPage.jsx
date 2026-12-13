@@ -41,7 +41,10 @@ export function OverviewPage() {
         timeoutMs: 60_000,
       });
       updateStatus.value = res;
-      pushToast(`v${res?.latest_version || ''} — ${t.value('updateApplying')}`, 'info');
+      pushToast(
+        t.value('updateApplyingVersionToast', { version: res?.latest_version || '' }),
+        'info',
+      );
     } catch (err) {
       pushToast(err.message, 'error');
     } finally {
@@ -52,7 +55,7 @@ export function OverviewPage() {
   const handlePrune = async (volumeId) => {
     try {
       const res = await apiRequest(`/api/v1/storage/volumes/${volumeId}/prune`, { method: 'POST' });
-      pushToast(`Deleted ${res.deleted_segments} segments`, 'info');
+      pushToast(t.value('prunedSegmentsToast', { count: res.deleted_segments }), 'info');
       await refreshOverview();
     } catch (err) {
       pushToast(err.message, 'error');
@@ -203,7 +206,12 @@ export function OverviewPage() {
           centerSublabel="CPU"
           subtitle={
             hw
-              ? `${hw.cpu_cores} Core / Cap ${hw.worker_concurrency_cap} • ${hw.host_arch} • Load ${load1m.toFixed(2)}`
+              ? t.value('cpuGaugeSubtitle', {
+                  cores: hw.cpu_cores,
+                  cap: hw.worker_concurrency_cap,
+                  arch: hw.host_arch,
+                  load: load1m.toFixed(2),
+                })
               : '—'
           }
           badge={t.value('liveUpdating5s')}
@@ -222,7 +230,7 @@ export function OverviewPage() {
           title={t.value('storageUsageTitle')}
           percent={storageUsedPct}
           centerLabel={`${storageUsedPct.toFixed(1)}%`}
-          centerSublabel="Disk"
+          centerSublabel={t.value('diskShortLabel')}
           subtitle={
             storageTotalBytes > 0
               ? `${formatBytes(storageUsedBytes)} / ${formatBytes(storageTotalBytes)}`
@@ -236,7 +244,7 @@ export function OverviewPage() {
           percent={camOnlinePct}
           colorMode="camera"
           centerLabel={`${activeCams}/${cameras.length}`}
-          centerSublabel="Live"
+          centerSublabel={t.value('liveShortLabel')}
           subtitle={formatBitrate(totalBitrateBps)}
           badge={`${data ? data.total_segments : 0} ${t.value('segmentsCountLabel')}`}
         />
@@ -297,7 +305,13 @@ export function OverviewPage() {
                   <div class="text-xs font-semibold text-brand-600 dark:text-brand-400">
                     {formatBitrate(cam.runtime?.bitrate_bps || 0)}
                   </div>
-                  <div class="text-[11px] text-slate-400">{cam.record_mode}</div>
+                  <div class="text-[11px] text-slate-400">
+                    {cam.record_mode === 'always'
+                      ? t.value('modeAlways')
+                      : cam.record_mode === 'events_only'
+                        ? t.value('modeEvents')
+                        : t.value('modeDisabled')}
+                  </div>
                 </div>
               </button>
             ))}

@@ -90,7 +90,7 @@ export function CameraWizardAdvancedFields({
                 id="wizard-onvif-port"
                 name="onvif_port"
                 type="number"
-                placeholder="Auto (80, 2020, 5000...)"
+                placeholder={t.value('onvifPortAutoPlaceholder')}
                 value={onvifPort}
                 onInput={(e) => setOnvifPort(e.target.value)}
                 class="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm"

@@ -1,4 +1,6 @@
 import { pushToast } from '../state/appStore.js';
+import { localizeApiError } from './errorLocalizer.js';
+import { activeLocale, translate } from './i18n.js';
 
 function triggerBlobDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -45,15 +47,26 @@ export async function downloadCameraSnapshot(cameraId, videoEl, fallbackErrorMsg
       }
     }
 
-    let serverMsg = '';
+    let localizedMsg = '';
     try {
       const json = await resp.json();
-      serverMsg = json?.message || '';
+      if (json?.code) {
+        localizedMsg = localizeApiError(
+          { code: json.code, status: resp.status, params: json?.params || null },
+          activeLocale.value,
+        );
+      }
     } catch {
       // ignore non-json error body
     }
-    pushToast(serverMsg || fallbackErrorMsg || `HTTP ${resp.status}`, 'error');
+    pushToast(
+      localizedMsg || fallbackErrorMsg || translate(activeLocale.value, 'snapshotUnavailableHint'),
+      'error',
+    );
   } catch (err) {
-    pushToast(err?.message || fallbackErrorMsg || 'Snapshot failed', 'error');
+    pushToast(
+      err?.message || fallbackErrorMsg || translate(activeLocale.value, 'snapshotUnavailableHint'),
+      'error',
+    );
   }
 }

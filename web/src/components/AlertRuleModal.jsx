@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Save, X } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
-import { pushToast, t } from '../state/appStore.js';
+import { locale, pushToast, t } from '../state/appStore.js';
+import {
+  localizeAlertMode,
+  localizeChannelType,
+  localizeEventType,
+} from '../utils/statusLocalizer.js';
 
 const ALL_MODES = ['home', 'away', 'night'];
 const ALL_TRIGGERS = [
@@ -56,7 +61,7 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (activeModes.length === 0 || triggerTypes.length === 0) {
-      pushToast('Chọn ít nhất 1 chế độ và 1 loại sự kiện', 'error');
+      pushToast(t.value('ruleSelectModeAndTriggerError'), 'error');
       return;
     }
     setSaving(true);
@@ -124,7 +129,7 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
               required
               value={name}
               onInput={(e) => setName(e.target.value)}
-              placeholder="Cảnh báo người xâm nhập ban đêm"
+              placeholder={t.value('ruleNamePlaceholder')}
               class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-emerald-950/60 bg-slate-50 dark:bg-[#0c1510] text-slate-900 dark:text-white"
             />
           </label>
@@ -184,13 +189,13 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
                     key={m}
                     type="button"
                     onClick={() => toggleItem(activeModes, setActiveModes, m)}
-                    class={`px-3 py-1.5 rounded-lg font-semibold border uppercase cursor-pointer ${
+                    class={`px-3 py-1.5 rounded-lg font-semibold border cursor-pointer ${
                       active
                         ? 'bg-emerald-600 text-white border-emerald-600'
                         : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {m}
+                    {localizeAlertMode(m, locale.value)}
                   </button>
                 );
               })}
@@ -215,7 +220,7 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
                         : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {tr}
+                    {localizeEventType(tr, locale.value)}
                   </button>
                 );
               })}
@@ -232,7 +237,7 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
                 name="target_labels"
                 value={targetLabels}
                 onInput={(e) => setTargetLabels(e.target.value)}
-                placeholder="person, car"
+                placeholder={t.value('aiLabelsExamplePlaceholder')}
                 class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-emerald-950/60 bg-slate-50 dark:bg-[#0c1510] text-slate-900 dark:text-white"
               />
             </label>
@@ -277,7 +282,7 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
                       class="accent-emerald-600"
                     />
                     <span class="text-slate-700 dark:text-slate-200">
-                      {ch.name} ({ch.channel_type})
+                      {ch.name} ({localizeChannelType(ch.channel_type, locale.value)})
                     </span>
                   </label>
                 ))}

@@ -1,10 +1,16 @@
 import { signal, computed } from '@preact/signals';
-import { ensureLocaleLoaded, normalizeLocale, translate } from '../utils/i18n.js';
+import {
+  detectInitialLocale,
+  ensureLocaleLoaded,
+  setActiveLocale,
+  translate,
+} from '../utils/i18n.js';
 import { apiRequest, setMustChangePasswordHandler } from '../utils/apiClient.js';
 import { createSingleFlight } from '../utils/pollingScheduler.js';
 
 const savedTheme = localStorage.getItem('swatch_theme') || 'dark';
-const savedLocale = normalizeLocale(localStorage.getItem('swatch_locale') || 'vi');
+const savedLocale = setActiveLocale(detectInitialLocale());
+ensureLocaleLoaded(savedLocale);
 
 export const theme = signal(savedTheme);
 export const locale = signal(savedLocale);
@@ -71,7 +77,7 @@ export function applyCameraStatusEvent(ev) {
   }
 }
 
-export const t = computed(() => (key) => translate(locale.value, key));
+export const t = computed(() => (key, params = null) => translate(locale.value, key, params));
 
 export function applyTheme(next) {
   theme.value = next;
@@ -94,6 +100,7 @@ export async function toggleLocale() {
   } catch {
     return;
   }
+  setActiveLocale(next);
   locale.value = next;
   localStorage.setItem('swatch_locale', next);
 }

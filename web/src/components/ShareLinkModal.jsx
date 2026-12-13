@@ -42,7 +42,10 @@ export function ShareLinkModal({ cameraId, cameraName, fromMs, toMs, onClose, on
     if (!fullUrl) return;
     try {
       const ok = await copyTextToClipboard(fullUrl);
-      if (!ok) throw new Error('copy failed');
+      if (!ok) {
+        pushToast(fullUrl, 'info');
+        return;
+      }
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -69,7 +72,7 @@ export function ShareLinkModal({ cameraId, cameraName, fromMs, toMs, onClose, on
         <div class="p-3 rounded-xl bg-slate-50 dark:bg-black/30 text-xs text-slate-600 dark:text-slate-300 space-y-1 min-w-0 break-words">
           <div class="font-semibold text-slate-900 dark:text-white">{cameraName}</div>
           <div class="tabular-nums">
-            {formatDateTimeMs(fromMs)} → {formatDateTimeMs(toMs)}
+            {formatDateTimeMs(fromMs, locale.value)} → {formatDateTimeMs(toMs, locale.value)}
           </div>
         </div>
 

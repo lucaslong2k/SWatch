@@ -111,7 +111,7 @@ export function PushToTalkButton({ camera }) {
           : 'bg-white/15 hover:bg-white/25 text-white'
       }`}
     >
-      {talking ? '🎙️ Live' : '🎤'}
+      {talking ? `🎙️ ${t('liveBadge')}` : '🎤'}
     </button>
   );
 }

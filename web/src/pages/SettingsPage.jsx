@@ -9,6 +9,7 @@ import {
 } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
 import { formatDateTimeMs } from '../utils/formatters.js';
+import { localizeUpdaterState } from '../utils/statusLocalizer.js';
 import {
   authUser,
   locale,
@@ -124,9 +125,13 @@ export function SettingsPage() {
         timeoutMs: 30_000,
       });
       updateStatus.value = res;
+      const stateLabel = localizeUpdaterState(res?.state || res?.status, locale.value);
       pushToast(
         res?.latest_version
-          ? `v${res.latest_version} (${res.state})`
+          ? t.value('updateCheckVersionToast', {
+              version: res.latest_version,
+              state: stateLabel,
+            })
           : t.value('updateCheckDoneToast'),
         'info',
       );
@@ -145,7 +150,10 @@ export function SettingsPage() {
         timeoutMs: 60_000,
       });
       updateStatus.value = res;
-      pushToast(`v${res?.latest_version || ''} — ${t.value('updateApplying')}`, 'info');
+      pushToast(
+        t.value('updateApplyingVersionToast', { version: res?.latest_version || '' }),
+        'info',
+      );
     } catch (err) {
       pushToast(err.message, 'error');
     } finally {
@@ -418,7 +426,7 @@ export function SettingsPage() {
                     : ''
                 }`}
               >
-                {upd.status || upd.state}
+                {localizeUpdaterState(upd.state || upd.status, locale.value)}
               </div>
             </div>
             <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 min-w-0 break-words">

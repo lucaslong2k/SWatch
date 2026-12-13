@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/compressDist.js"
+    "check:i18n": "node scripts/checkI18n.mjs",
+    "build": "npm run check:i18n && vite build && node scripts/compressDist.js"
   },
   "dependencies": {
     "@preact/signals": "^2.0.0",

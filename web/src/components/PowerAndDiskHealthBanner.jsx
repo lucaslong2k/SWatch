@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowUpCircle, BatteryWarning, HardDrive, Thermometer } 
 import {
   authUser,
   hardwareHealth,
+  locale,
   overviewData,
   refreshHardwareHealth,
   t,
@@ -10,6 +11,7 @@ import {
 } from '../state/appStore.js';
 import { startVisibilityAwareInterval } from '../utils/pollingScheduler.js';
 import { navigate, pathForPage } from '../utils/router.js';
+import { localizeSmartReport } from '../utils/statusLocalizer.js';
 
 export function PowerAndDiskHealthBanner() {
   useEffect(() => {
@@ -64,7 +66,7 @@ export function PowerAndDiskHealthBanner() {
         id: `smart_${d.device}`,
         level: d.status === 'failing' ? 'crit' : 'warn',
         icon: HardDrive,
-        text: `S.M.A.R.T ${d.device}: ${d.message || d.status}`,
+        text: `S.M.A.R.T ${d.device}: ${localizeSmartReport(d, locale.value)}`,
         targetPage: 'health',
       });
     }

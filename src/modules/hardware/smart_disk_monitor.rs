@@ -7,10 +7,18 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
+use serde_json::{Map, Value};
 
 use crate::app_state::AppState;
 use crate::utils::command_runner::{run_command_safe, validate_block_device_path};
 use crate::utils::time_formatter::unix_now_ms;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SmartMessageItem {
+    pub key: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<Map<String, Value>>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SmartDiskReport {
@@ -24,6 +32,12 @@ pub struct SmartDiskReport {
     pub wear_level_pct: Option<u8>,
     pub smart_exit_code: Option<i32>,
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_key: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_params: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub message_items: Vec<SmartMessageItem>,
     pub scanned_at_ms: i64,
 }
 
@@ -133,6 +147,12 @@ pub fn parse_smartctl_json(
             } else {
                 stderr.lines().next().unwrap_or("").trim().to_string()
             }),
+            message_key: Some("smartInvalidJson"),
+            message_params: None,
+            message_items: vec![SmartMessageItem {
+                key: "smartInvalidJson",
+                params: None,
+            }],
             scanned_at_ms: now_ms,
         };
     };
@@ -183,18 +203,41 @@ pub fn parse_smartctl_json(
 
     let code = exit_code.unwrap_or(0);
     let mut warnings = Vec::new();
+    let mut message_items: Vec<SmartMessageItem> = Vec::new();
     let status = if smart_passed == Some(false) || (code & 0x04) != 0 {
         warnings.push("S.M.A.R.T báo lỗi hỏng ổ cứng".to_string());
+        message_items.push(SmartMessageItem {
+            key: "smartDiskFailing",
+            params: None,
+        });
         "failing"
     } else {
         if (code & 0x08) != 0 {
             warnings.push("Thuộc tính S.M.A.R.T vượt ngưỡng cảnh báo".to_string());
+            message_items.push(SmartMessageItem {
+                key: "smartThresholdExceeded",
+                params: None,
+            });
         }
         if reallocated.unwrap_or(0) > 0 {
-            warnings.push(format!("{} sector lỗi/chờ xử lý", reallocated.unwrap_or(0)));
+            let count = reallocated.unwrap_or(0);
+            warnings.push(format!("{count} sector lỗi/chờ xử lý"));
+            let mut params = Map::new();
+            params.insert("count".to_string(), Value::from(count));
+            message_items.push(SmartMessageItem {
+                key: "smartBadSectors",
+                params: Some(params),
+            });
         }
         if temp_c.is_some_and(|t| t > 55) {
-            warnings.push(format!("Nhiệt độ ổ đĩa cao: {}°C", temp_c.unwrap_or(0)));
+            let temp = temp_c.unwrap_or(0);
+            warnings.push(format!("Nhiệt độ ổ đĩa cao: {temp}°C"));
+            let mut params = Map::new();
+            params.insert("temp".to_string(), Value::from(temp));
+            message_items.push(SmartMessageItem {
+                key: "smartHighTemp",
+                params: Some(params),
+            });
         }
         if !warnings.is_empty() {
             "warning"
@@ -203,6 +246,11 @@ pub fn parse_smartctl_json(
         } else {
             "unavailable"
         }
+    };
+
+    let (message_key, message_params) = match message_items.first() {
+        Some(first) => (Some(first.key), first.params.clone()),
+        None => (None, None),
     };
 
     SmartDiskReport {
@@ -220,6 +268,9 @@ pub fn parse_smartctl_json(
         } else {
             Some(warnings.join("; "))
         },
+        message_key,
+        message_params,
+        message_items,
         scanned_at_ms: now_ms,
     }
 }
@@ -275,6 +326,12 @@ pub async fn scan_volume_smart_disks(state: &AppState) -> Vec<SmartDiskReport> {
                 wear_level_pct: None,
                 smart_exit_code: None,
                 message: Some(err.to_string()),
+                message_key: Some("smartUnavailable"),
+                message_params: None,
+                message_items: vec![SmartMessageItem {
+                    key: "smartUnavailable",
+                    params: None,
+                }],
                 scanned_at_ms: now_ms,
             },
         };

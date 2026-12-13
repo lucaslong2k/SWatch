@@ -256,7 +256,7 @@ export function PluginModal({ plugin, onSaved, onClose }) {
                     <option value="cloudflare_r2">Cloudflare R2</option>
                     <option value="aws_s3">AWS S3</option>
                     <option value="backblaze_b2">Backblaze B2</option>
-                    <option value="minio">MinIO / Custom S3</option>
+                    <option value="minio">{t.value('s3ProviderMinioCustom')}</option>
                   </select>
                 </label>
 
@@ -284,7 +284,7 @@ export function PluginModal({ plugin, onSaved, onClose }) {
                     name="s3_region"
                     value={s3Region}
                     onInput={(e) => setS3Region(e.target.value)}
-                    placeholder="auto"
+                    placeholder={t.value('s3RegionAutoPlaceholder')}
                     class="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#0c1510] text-slate-900 dark:text-white"
                   />
                 </label>
@@ -532,7 +532,7 @@ export function PluginModal({ plugin, onSaved, onClose }) {
                     name="ai_target_labels"
                     value={targetLabels}
                     onInput={(e) => setTargetLabels(e.target.value)}
-                    placeholder="person, car, motorbike"
+                    placeholder={t.value('aiTargetLabelsExamplePlaceholder')}
                     class="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#0c1510] text-slate-900 dark:text-white"
                   />
                 </label>

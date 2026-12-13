@@ -124,9 +124,9 @@ export function PtzJoystickPad({ camera, onClose }) {
       <div class="flex flex-wrap items-center gap-4">
         <div class="grid grid-cols-3 gap-1.5 w-32 shrink-0">
           <div />
-          {holdBtn(0, 0.5, 0, ArrowUp, 'Tilt Up')}
+          {holdBtn(0, 0.5, 0, ArrowUp, t.value('ptzTiltUp'))}
           <div />
-          {holdBtn(-0.5, 0, 0, ArrowLeft, 'Pan Left')}
+          {holdBtn(-0.5, 0, 0, ArrowLeft, t.value('ptzPanLeft'))}
           <button
             type="button"
             title={t.value('ptzStopBtn')}
@@ -135,15 +135,15 @@ export function PtzJoystickPad({ camera, onClose }) {
           >
             <Square class="w-3.5 h-3.5" />
           </button>
-          {holdBtn(0.5, 0, 0, ArrowRight, 'Pan Right')}
+          {holdBtn(0.5, 0, 0, ArrowRight, t.value('ptzPanRight'))}
           <div />
-          {holdBtn(0, -0.5, 0, ArrowDown, 'Tilt Down')}
+          {holdBtn(0, -0.5, 0, ArrowDown, t.value('ptzTiltDown'))}
           <div />
         </div>
 
         <div class="flex flex-col gap-1.5">
-          {holdBtn(0, 0, 0.5, ZoomIn, 'Zoom In')}
-          {holdBtn(0, 0, -0.5, ZoomOut, 'Zoom Out')}
+          {holdBtn(0, 0, 0.5, ZoomIn, t.value('ptzZoomIn'))}
+          {holdBtn(0, 0, -0.5, ZoomOut, t.value('ptzZoomOut'))}
         </div>
 
         <div class="flex-1 min-w-[180px] space-y-2">

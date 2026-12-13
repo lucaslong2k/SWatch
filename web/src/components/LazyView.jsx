@@ -30,14 +30,14 @@ export function LazyView({ loader, exportName = 'default', componentProps = {}, 
             ? mod?.default || mod?.[Object.keys(mod || {})[0]]
             : mod?.[exportName] || mod?.default;
         if (!Resolved) {
-          throw new Error(`Missing export "${exportName}"`);
+          throw new Error(translate(locale.value, 'chunkMissingExportError', { name: exportName }));
         }
         resolvedCache.set(loader, Resolved);
         setComp(() => Resolved);
       })
       .catch((err) => {
         if (active) {
-          setLoadErr(err || new Error('Chunk load failed'));
+          setLoadErr(err || new Error(translate(locale.value, 'chunkLoadFailed')));
         }
       });
 

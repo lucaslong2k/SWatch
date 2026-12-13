@@ -20,6 +20,15 @@ const STATUS_BADGE = {
   idle: 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30',
 };
 
+const PLUGIN_TYPE_KEY = {
+  codeproject_ai: 'presetCodeProjectAi',
+  vision_api: 'presetVisionApi',
+  local_ai_sidecar: 'presetLocalSidecar',
+  s3_offsite: 'presetS3Offsite',
+  mqtt: 'pluginTypeMqtt',
+  go2rtc_sidecar: 'pluginTypeGo2Rtc',
+};
+
 export function PluginsPage() {
   const [loading, setLoading] = useState(true);
   const [modalPlugin, setModalPlugin] = useState(null); // null | 'new' | obj
@@ -42,9 +51,18 @@ export function PluginsPage() {
     try {
       const res = await apiRequest(`/api/v1/plugins/${plugin.id}/test`, { method: 'POST' });
       if (res?.healthy) {
-        pushToast(`${plugin.name}: OK (${res.latency_ms} ms)`, 'info');
+        pushToast(
+          t.value('pluginTestOkToast', { name: plugin.name, ms: res.latency_ms ?? 0 }),
+          'info',
+        );
       } else {
-        pushToast(`${plugin.name}: ${res?.detail || 'Error'}`, 'error');
+        pushToast(
+          t.value('pluginTestErrorToast', {
+            name: plugin.name,
+            detail: res?.detail || t.value('statusError'),
+          }),
+          'error',
+        );
       }
       await refreshPlugins();
     } catch (err) {
@@ -148,8 +166,10 @@ export function PluginsPage() {
                       <span class="font-bold text-sm text-slate-900 dark:text-white truncate">
                         {p.name}
                       </span>
-                      <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-300">
-                        {p.plugin_type}
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-300">
+                        {PLUGIN_TYPE_KEY[p.plugin_type]
+                          ? t.value(PLUGIN_TYPE_KEY[p.plugin_type])
+                          : p.plugin_type}
                       </span>
                       {p.plugin_type === 'mqtt' && p.last_status === 'online' && (
                         <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
@@ -179,8 +199,8 @@ export function PluginsPage() {
                     </>
                   ) : (
                     <>
-                      <span>Max FPS: {p.max_fps}</span>
-                      <span>Timeout: {p.timeout_ms} ms</span>
+                      <span>{t.value('pluginMaxFpsShort', { fps: p.max_fps })}</span>
+                      <span>{t.value('pluginTimeoutShort', { ms: p.timeout_ms })}</span>
                     </>
                   )}
                   <label htmlFor={`plugin-enabled-${p.id}`} class="inline-flex items-center gap-1.5 ml-auto cursor-pointer">

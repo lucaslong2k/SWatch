@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { applyTheme, locale, theme } from '../state/appStore.js';
+import { applyTheme, locale, theme, toggleLocale } from '../state/appStore.js';
 import { apiRequest } from '../utils/apiClient.js';
 import { formatDateTimeMs } from '../utils/formatters.js';
 import { translate } from '../utils/i18n.js';
@@ -7,7 +7,7 @@ import { supportsFlacInMp4 } from '../utils/mseCapabilities.js';
 import { attemptUnmutedVideoPlay, unmuteVideoElement } from '../utils/playbackHelpers.js';
 
 export function PublicSharePage({ token }) {
-  const t = (k) => translate(locale.value, k);
+  const t = (k, params = null) => translate(locale.value, k, params);
   const videoRef = useRef(null);
   const wavAudioRef = useRef(null);
   const latestVideoUrlRef = useRef('');
@@ -132,9 +132,8 @@ export function PublicSharePage({ token }) {
         <div class="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              locale.value = locale.value === 'vi' ? 'en' : 'vi';
-            }}
+            onClick={toggleLocale}
+            aria-label={t('ariaToggleLanguage')}
             class="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-emerald-950/60 text-xs font-semibold cursor-pointer"
           >
             {locale.value.toUpperCase()}
@@ -142,6 +141,7 @@ export function PublicSharePage({ token }) {
           <button
             type="button"
             onClick={() => applyTheme(theme.value === 'dark' ? 'light' : 'dark')}
+            aria-label={t('ariaToggleTheme')}
             class="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-emerald-950/60 text-xs cursor-pointer"
           >
             {theme.value === 'dark' ? '☀️' : '🌙'}
@@ -152,7 +152,7 @@ export function PublicSharePage({ token }) {
       <main class="flex-1 flex items-center justify-center p-4">
         <div class="w-full max-w-4xl space-y-4">
           {loading ? (
-            <div class="p-10 text-center text-sm text-slate-500">Loading...</div>
+            <div class="p-10 text-center text-sm text-slate-500">{t('loadingLabel')}</div>
           ) : !info ? (
             <div class="p-8 rounded-2xl bg-white dark:bg-[#111a15] border border-rose-500/30 text-center space-y-2">
               <div class="text-rose-500 font-semibold">{t('shareExpiredOrInvalid')}</div>
@@ -167,8 +167,8 @@ export function PublicSharePage({ token }) {
                 🔒 {t('shareUnlockTitle')}
               </h1>
               <div class="text-xs text-slate-500 dark:text-slate-400 break-words tabular-nums">
-                {info.camera_name} • {formatDateTimeMs(info.start_time_ms)} →{' '}
-                {formatDateTimeMs(info.end_time_ms)}
+                {info.camera_name} • {formatDateTimeMs(info.start_time_ms, locale.value)} →{' '}
+                {formatDateTimeMs(info.end_time_ms, locale.value)}
               </div>
               {errorMsg && (
                 <div class="p-2.5 rounded-lg bg-rose-500/10 text-rose-500 text-xs">
@@ -268,11 +268,12 @@ export function PublicSharePage({ token }) {
               <div class="p-4 flex flex-wrap items-center justify-between gap-3">
                 <div class="space-y-1 min-w-0 flex-1">
                   <div class="text-sm font-bold text-slate-900 dark:text-white break-words">
-                    {info.camera_name || `Camera #${info.camera_id}`}
+                    {info.camera_name || t('cameraNumberLabel', { id: info.camera_id })}
                   </div>
                   <div class="text-xs text-slate-500 dark:text-slate-400 break-words tabular-nums">
-                    {formatDateTimeMs(info.start_time_ms)} → {formatDateTimeMs(info.end_time_ms)} •{' '}
-                    {t('shareExpiresAt')}: {formatDateTimeMs(info.expires_at)}
+                    {formatDateTimeMs(info.start_time_ms, locale.value)} →{' '}
+                    {formatDateTimeMs(info.end_time_ms, locale.value)} •{' '}
+                    {t('shareExpiresAt')}: {formatDateTimeMs(info.expires_at, locale.value)}
                   </div>
                 </div>
                 <a

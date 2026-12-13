@@ -1,8 +1,13 @@
+import { activeLocale } from './i18n.js';
+import { localizeApiError } from './errorLocalizer.js';
+
 export class ApiError extends Error {
   constructor(message, status, code = null, details = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.params = details?.params || null;
+    this.rawMessage = details?.message || message;
     this.grantCommand = details?.grant_command || null;
   }
 }
@@ -66,11 +71,25 @@ export async function apiRequest(path, options = {}) {
   } catch (err) {
     if (err && err.name === 'AbortError') {
       if (timedOut) {
-        throw new ApiError(`Request timeout (${Math.round(timeoutMs / 1000)}s)`, 408);
+        const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+        const params = { seconds };
+        const msg = localizeApiError(
+          { code: 'ERR_REQUEST_TIMEOUT', status: 408, params },
+          activeLocale.value,
+        );
+        throw new ApiError(msg, 408, 'ERR_REQUEST_TIMEOUT', { params });
       }
-      throw new ApiError('Request aborted', 499);
+      const msg = localizeApiError(
+        { code: 'ERR_REQUEST_ABORTED', status: 499 },
+        activeLocale.value,
+      );
+      throw new ApiError(msg, 499, 'ERR_REQUEST_ABORTED');
     }
-    throw err;
+    const msg = localizeApiError(
+      { code: 'ERR_NETWORK_FAILED', status: 0 },
+      activeLocale.value,
+    );
+    throw new ApiError(msg, 0, 'ERR_NETWORK_FAILED');
   } finally {
     if (timer) clearTimeout(timer);
     if (externalSignal) {
@@ -87,17 +106,25 @@ export async function apiRequest(path, options = {}) {
   }
 
   if (!res.ok) {
-    const msg = json?.message || json?.error || `HTTP ${res.status}`;
     const code = json?.code || null;
     if (res.status === 403 && code === MUST_CHANGE_PASSWORD_CODE && mustChangePasswordHandler) {
       mustChangePasswordHandler();
     }
+    const msg = localizeApiError(
+      { code, status: res.status, params: json?.params || null },
+      activeLocale.value,
+    );
     throw new ApiError(msg, res.status, code, json);
   }
 
   if (json && typeof json === 'object' && 'success' in json) {
     if (!json.success) {
-      throw new ApiError(json.message || 'Lỗi không xác định', res.status);
+      const code = json?.code || null;
+      const msg = localizeApiError(
+        { code, status: res.status, params: json?.params || null },
+        activeLocale.value,
+      );
+      throw new ApiError(msg, res.status, code, json);
     }
     return json.data;
   }

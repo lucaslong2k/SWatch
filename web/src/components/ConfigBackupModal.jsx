@@ -22,7 +22,13 @@ export function ConfigBackupModal({ onClose }) {
         body: parsed,
         timeoutMs: 60_000,
       });
-      pushToast(`Restored ${res.cameras_restored} cameras, ${res.volumes_restored} volumes`, 'info');
+      pushToast(
+        t.value('configRestoredToast', {
+          cameras: res.cameras_restored,
+          volumes: res.volumes_restored,
+        }),
+        'info',
+      );
       await refreshOverview();
       onClose();
     } catch (err) {

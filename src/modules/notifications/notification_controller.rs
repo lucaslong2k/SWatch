@@ -103,6 +103,10 @@ pub async fn handle_test_channel(
         "ok": true,
         "latency_ms": latency_ms,
         "detail": format!("Gửi thử tới {} thành công", chan.logical_type),
+        "detail_key": "notifTestChannelSent",
+        "detail_params": {
+            "channel": chan.logical_type,
+        },
     })))
 }
 

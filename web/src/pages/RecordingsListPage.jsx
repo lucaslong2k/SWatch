@@ -121,7 +121,7 @@ function SegmentsTable({ segments, loc, onTogglePin, onViewTimeline }) {
                 {seg.audio_codec ? `+${seg.audio_codec.toUpperCase()}` : ''} • {seg.width}x
                 {seg.height}
               </td>
-              <td class="px-4 py-2.5 whitespace-nowrap tabular-nums">{formatDurationMs(seg.duration_ms)}</td>
+              <td class="px-4 py-2.5 whitespace-nowrap tabular-nums">{formatDurationMs(seg.duration_ms, loc)}</td>
               <td class="px-4 py-2.5 whitespace-nowrap tabular-nums">{formatBytes(seg.size_bytes)}</td>
               <td class="px-4 py-2.5 whitespace-nowrap">
                 <StatusBadge status={seg.status} />

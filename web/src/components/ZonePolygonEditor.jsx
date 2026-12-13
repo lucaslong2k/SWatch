@@ -256,7 +256,9 @@ export function ZonePolygonEditor({ camera, onClose }) {
                       />
                       <div class="min-w-0">
                         <div class="font-semibold truncate">{z.name}</div>
-                        <div class="text-[10px] text-slate-500">{z.zone_type}</div>
+                        <div class="text-[10px] text-slate-500">
+                          {t.value(ZONE_META[z.zone_type]?.labelKey || 'zoneTypeDetection')}
+                        </div>
                       </div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">

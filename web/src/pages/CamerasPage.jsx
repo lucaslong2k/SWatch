@@ -219,7 +219,13 @@ export function CamerasPage() {
                 <div class="text-xs text-slate-600 dark:text-slate-400 space-y-2 bg-slate-50 dark:bg-white/[0.02] p-3 rounded-xl">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="break-words min-w-0">
-                      <strong>{t.value('recordMode')}:</strong> {cam.record_mode} (
+                      <strong>{t.value('recordMode')}:</strong>{' '}
+                      {cam.record_mode === 'always'
+                        ? t.value('modeAlways')
+                        : cam.record_mode === 'events_only'
+                          ? t.value('modeEvents')
+                          : t.value('modeDisabled')}{' '}
+                      (
                       {cam.record_stream === 'sub'
                         ? t.value('streamSubSd')
                         : t.value('streamMainHd')}
@@ -261,7 +267,8 @@ export function CamerasPage() {
                     <div class="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
                       <div class="flex items-start justify-between gap-2 min-w-0">
                         <div class="min-w-0 break-all font-mono text-[11px]">
-                          <strong class="font-sans">Main:</strong> {cam.main_rtsp_url}
+                          <strong class="font-sans">{t.value('mainStreamShort')}:</strong>{' '}
+                          {cam.main_rtsp_url}
                         </div>
                         <button
                           type="button"
@@ -275,7 +282,8 @@ export function CamerasPage() {
                       {cam.sub_rtsp_url && (
                         <div class="flex items-start justify-between gap-2 min-w-0">
                           <div class="min-w-0 break-all font-mono text-[11px]">
-                            <strong class="font-sans">Sub:</strong> {cam.sub_rtsp_url}
+                            <strong class="font-sans">{t.value('subStreamShort')}:</strong>{' '}
+                            {cam.sub_rtsp_url}
                           </div>
                           <button
                             type="button"

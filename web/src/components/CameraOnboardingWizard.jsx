@@ -6,19 +6,13 @@ import {
   parseRtspConnectionTarget,
 } from '../utils/targetClassifier.js';
 import { isValidIpOrHost, isValidRtspUrl } from '../utils/validators.js';
-import { overviewData, pushToast, refreshOverview, t } from '../state/appStore.js';
+import { overviewData, locale, pushToast, refreshOverview, t } from '../state/appStore.js';
+import { localizeDiscoveryTier } from '../utils/statusLocalizer.js';
 import { CameraWizardStep1Scan } from './CameraWizardStep1Scan.jsx';
 import { CameraWizardAdvancedFields } from './CameraWizardAdvancedFields.jsx';
 
-function isAuthFailureMessage(msg) {
-  const lower = String(msg || '').toLowerCase();
-  return (
-    lower.includes('401') ||
-    lower.includes('unauthorized') ||
-    lower.includes('sai tài khoản') ||
-    lower.includes('mật khẩu') ||
-    lower.includes('invalid credentials')
-  );
+function isAuthFailureError(err) {
+  return err?.code === 'ERR_CAMERA_AUTH_FAILED' || err?.status === 401;
 }
 
 export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
@@ -213,10 +207,15 @@ export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
       if (!res.main_rtsp_url) {
         setManualFallbackNotice(t.value('wizardManualFallbackNotice'));
       } else {
-        pushToast(`Tier: ${res.tier_used}`, 'info');
+        pushToast(
+          t.value('wizardDiscoveryTierToast', {
+            tier: localizeDiscoveryTier(res.tier_used, locale.value),
+          }),
+          'info',
+        );
       }
     } catch (err) {
-      if (isAuthFailureMessage(err.message)) {
+      if (isAuthFailureError(err)) {
         setAuthError(err.message || t.value('wizardWrongPasswordInline'));
       } else {
         pushToast(err.message, 'error');
@@ -255,7 +254,7 @@ export function CameraOnboardingWizard({ volumes, onCreated, onClose }) {
         try {
           probed = await runProbeRequest();
         } catch (err) {
-          if (isAuthFailureMessage(err.message)) {
+          if (isAuthFailureError(err)) {
             setAuthError(err.message || t.value('wizardWrongPasswordInline'));
           } else {
             setShowAdvanced(true);

@@ -9,6 +9,7 @@ import {
   toggleTheme,
 } from '../state/appStore.js';
 import { AlertModeSnoozeBar } from './AlertModeSnoozeBar.jsx';
+import { localizeRole } from '../utils/statusLocalizer.js';
 
 export function TopHeader({ onOpenMobileNav }) {
   const user = authUser.value?.user;
@@ -20,13 +21,13 @@ export function TopHeader({ onOpenMobileNav }) {
         <button
           type="button"
           onClick={onOpenMobileNav}
-          aria-label="Menu"
+          aria-label={t.value('ariaOpenMenu')}
           class="lg:hidden h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer"
         >
           <Menu class="w-4 h-4" />
         </button>
         <div class="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 truncate">
-          {user ? `${user.username} (${user.role})` : 'SWatch'}
+          {user ? `${user.username} (${localizeRole(user.role, locale.value)})` : 'SWatch'}
         </div>
       </div>
 
@@ -51,7 +52,7 @@ export function TopHeader({ onOpenMobileNav }) {
         <button
           type="button"
           onClick={toggleLocale}
-          aria-label="Toggle Language"
+          aria-label={t.value('ariaToggleLanguage')}
           class="h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
         >
           <Languages class="w-3.5 h-3.5 shrink-0" />
@@ -61,7 +62,7 @@ export function TopHeader({ onOpenMobileNav }) {
         <button
           type="button"
           onClick={toggleTheme}
-          aria-label="Toggle Theme"
+          aria-label={t.value('ariaToggleTheme')}
           class="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
         >
           {theme.value === 'dark' ? <Sun class="w-4 h-4" /> : <Moon class="w-4 h-4" />}

@@ -1,3 +1,6 @@
+import { locale } from '../state/appStore.js';
+import { localizeStatus } from '../utils/statusLocalizer.js';
+
 const STYLES = {
   recording: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
   online: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
@@ -15,7 +18,7 @@ export function StatusBadge({ status, label }) {
   const cls = STYLES[status] || STYLES.offline;
   return (
     <span class={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${cls}`}>
-      {label || status}
+      {label || localizeStatus(status, locale.value)}
     </span>
   );
 }

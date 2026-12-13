@@ -43,7 +43,7 @@ export function ScheduleGridEditor({ camera, onSave, onClose }) {
     for (const day of DAYS) {
       for (const slot of sched[day] || []) {
         if (!isValidHhmmRange(slot)) {
-          setError(`${day.toUpperCase()}: "${slot}" (HH:MM-HH:MM)`);
+          setError(`${t.value(`day_${day}`)}: "${slot}" (HH:MM-HH:MM)`);
           return;
         }
       }
@@ -91,7 +91,7 @@ export function ScheduleGridEditor({ camera, onSave, onClose }) {
                   class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-white/[0.02]"
                 >
                   <div class="font-semibold text-xs uppercase w-14 text-slate-700 dark:text-slate-300">
-                    {day}
+                    {t.value(`day_${day}`)}
                   </div>
                   <div class="flex-1 flex flex-wrap gap-2">
                     {slots.map((slot, idx) => (
@@ -99,7 +99,10 @@ export function ScheduleGridEditor({ camera, onSave, onClose }) {
                         <input
                           id={`sched-${day}-${idx}`}
                           name={`sched_${day}_${idx}`}
-                          aria-label={`${day} slot ${idx + 1}`}
+                          aria-label={t.value('scheduleSlotAria', {
+                            day: t.value(`day_${day}`),
+                            index: idx + 1,
+                          })}
                           type="text"
                           value={slot}
                           onInput={(e) => updateSlot(day, idx, e.target.value)}

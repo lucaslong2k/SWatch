@@ -59,6 +59,7 @@ impl std::error::Error for CliError {}
 impl From<crate::utils::api_response::AppError> for CliError {
     fn from(err: crate::utils::api_response::AppError) -> Self {
         use crate::utils::api_response::AppError;
+        use http::StatusCode;
         match err {
             AppError::LockBusy(m) => Self::lock_busy(m),
             AppError::ServiceUnavailable(m) => Self::service_unavailable(m),
@@ -66,7 +67,16 @@ impl From<crate::utils::api_response::AppError> for CliError {
             AppError::StoragePermissionRequired {
                 message,
                 grant_command,
+                ..
             } => Self::permission_denied(format!("{message} Chạy lệnh: {grant_command}")),
+            AppError::Coded {
+                status, message, ..
+            } => match status {
+                StatusCode::LOCKED => Self::lock_busy(message),
+                StatusCode::SERVICE_UNAVAILABLE => Self::service_unavailable(message),
+                StatusCode::FORBIDDEN => Self::permission_denied(message),
+                _ => Self::general(message),
+            },
             other => Self::general(other.to_string()),
         }
     }

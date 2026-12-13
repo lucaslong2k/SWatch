@@ -245,6 +245,7 @@ fn prepare_storage_path_for_cli(raw_path: &str) -> Result<(PathBuf, bool), AppEr
                     canonical.display()
                 ),
                 grant_command: build_storage_grant_command(&canonical),
+                path: canonical.to_string_lossy().into_owned(),
             })
         }
         Err(err) => Err(AppError::Internal(format!(
@@ -317,6 +318,7 @@ pub async fn add_storage_structured(
                 AppError::StoragePermissionRequired {
                     message: err_msg,
                     grant_command: cmd.to_string(),
+                    path: mount_str,
                 }
             } else {
                 AppError::Forbidden(err_msg)

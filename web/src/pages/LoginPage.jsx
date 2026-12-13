@@ -46,6 +46,7 @@ export function LoginPage() {
         <button
           type="button"
           onClick={toggleLocale}
+          aria-label={t.value('ariaToggleLanguage')}
           class="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a15] cursor-pointer"
         >
           <Languages class="w-3.5 h-3.5" />
@@ -54,6 +55,7 @@ export function LoginPage() {
         <button
           type="button"
           onClick={toggleTheme}
+          aria-label={t.value('ariaToggleTheme')}
           class="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a15] cursor-pointer"
         >
           {theme.value === 'dark' ? <Sun class="w-4 h-4" /> : <Moon class="w-4 h-4" />}
@@ -128,7 +130,7 @@ export function LoginPage() {
         </div>
       </div>
 
-      <div class="text-center text-xs text-slate-400">SWatch Pure-Rust NVR • Zero-Transcode</div>
+      <div class="text-center text-xs text-slate-400">{t.value('loginFooterTagline')}</div>
     </div>
   );
 }

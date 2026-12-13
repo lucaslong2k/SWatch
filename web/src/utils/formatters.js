@@ -1,3 +1,5 @@
+import { activeLocale } from './i18n.js';
+
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -17,12 +19,13 @@ export function formatBitrate(bps) {
   return `${bps} bps`;
 }
 
-export function formatDurationMs(ms) {
+export function formatDurationMs(ms, locale = activeLocale.value) {
   if (!Number.isFinite(ms) || ms <= 0) return '0s';
   const totalSecs = Math.floor(ms / 1000);
   const mins = Math.floor(totalSecs / 60);
   const secs = totalSecs % 60;
-  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+  const minUnit = locale === 'vi' ? 'p' : 'm';
+  return mins > 0 ? `${mins}${minUnit} ${secs}s` : `${secs}s`;
 }
 
 export function formatDateTimeMs(ms, locale = 'vi') {

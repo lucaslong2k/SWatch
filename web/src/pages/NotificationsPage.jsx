@@ -3,12 +3,18 @@ import { BellRing, Edit3, Plus, RefreshCw, Send, Trash2 } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
 import {
   alertRules,
+  locale,
   notificationChannels,
   pushToast,
   refreshAlertRules,
   refreshNotificationChannels,
   t,
 } from '../state/appStore.js';
+import {
+  localizeAlertMode,
+  localizeChannelType,
+  localizeEventType,
+} from '../utils/statusLocalizer.js';
 import { ChannelModal } from '../components/ChannelModal.jsx';
 import { AlertRuleModal } from '../components/AlertRuleModal.jsx';
 import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
@@ -49,7 +55,10 @@ export function NotificationsPage() {
       const res = await apiRequest(`/api/v1/notifications/channels/${ch.id}/test`, {
         method: 'POST',
       });
-      pushToast(`${ch.name}: ${res?.detail || 'OK'} (${res?.latency_ms ?? 0} ms)`, 'info');
+      const detail = res?.detail_key
+        ? t.value(res.detail_key, res.detail_params)
+        : t.value('notifTestSuccessToast');
+      pushToast(`${ch.name}: ${detail} (${res?.latency_ms ?? 0} ms)`, 'info');
     } catch (err) {
       pushToast(err.message, 'error');
     } finally {
@@ -180,10 +189,10 @@ export function NotificationsPage() {
                       {ch.name}
                     </div>
                     <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-2">
-                      <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/10 font-semibold uppercase text-[10px]">
-                        {ch.channel_type}
+                      <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/10 font-semibold text-[10px]">
+                        {localizeChannelType(ch.channel_type, locale.value)}
                       </span>
-                      <span>Cooldown: {ch.cooldown_secs}s</span>
+                      <span>{t.value('notifCooldownLabel', { seconds: ch.cooldown_secs })}</span>
                       {ch.attach_snapshot && <span>• JPEG</span>}
                       {ch.attach_clip && <span>• MP4</span>}
                     </div>
@@ -250,9 +259,9 @@ export function NotificationsPage() {
                     {r.active_modes.map((m) => (
                       <span
                         key={m}
-                        class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold uppercase"
+                        class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold"
                       >
-                        {m}
+                        {localizeAlertMode(m, locale.value)}
                       </span>
                     ))}
                     {r.trigger_types.map((tr) => (
@@ -260,7 +269,7 @@ export function NotificationsPage() {
                         key={tr}
                         class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-semibold"
                       >
-                        {tr}
+                        {localizeEventType(tr, locale.value)}
                       </span>
                     ))}
                     {r.target_labels.length > 0 && (
@@ -270,7 +279,7 @@ export function NotificationsPage() {
                     )}
                     {r.sync_offsite && (
                       <span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
-                        S3/R2 Cloud Sync
+                        {t.value('ruleSyncOffsiteBadge')}
                       </span>
                     )}
                   </div>

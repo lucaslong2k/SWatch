@@ -1,7 +1,8 @@
 import { useState } from 'preact/hooks';
 import { Save, X } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
-import { pushToast, t } from '../state/appStore.js';
+import { locale, pushToast, t } from '../state/appStore.js';
+import { localizeChannelType } from '../utils/statusLocalizer.js';
 
 const SECRET_MASK = '••••••••';
 
@@ -131,7 +132,7 @@ export function ChannelModal({ channel, onSaved, onClose }) {
                 required
                 value={name}
                 onInput={(e) => setName(e.target.value)}
-                placeholder="Gia đình / Security Group"
+                placeholder={t.value('channelNamePlaceholder')}
                 class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-emerald-950/60 bg-slate-50 dark:bg-[#0c1510] text-slate-900 dark:text-white"
               />
             </label>
@@ -147,12 +148,12 @@ export function ChannelModal({ channel, onSaved, onClose }) {
                 onChange={(e) => setChannelType(e.target.value)}
                 class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-emerald-950/60 bg-slate-50 dark:bg-[#0c1510] text-slate-900 dark:text-white"
               >
-                <option value="telegram">Telegram Bot</option>
-                <option value="zalo_bot">Zalo Bot Webhook</option>
-                <option value="zalo_oa">Zalo OA API v3</option>
-                <option value="zalo_bridge">Zalo Self-Hosted Bridge</option>
-                <option value="discord">Discord Embed Webhook</option>
-                <option value="webhook">Generic Webhook (HMAC-SHA256)</option>
+                <option value="telegram">{localizeChannelType('telegram', locale.value)}</option>
+                <option value="zalo_bot">{localizeChannelType('zalo_bot', locale.value)}</option>
+                <option value="zalo_oa">{localizeChannelType('zalo_oa', locale.value)}</option>
+                <option value="zalo_bridge">{localizeChannelType('zalo_bridge', locale.value)}</option>
+                <option value="discord">{localizeChannelType('discord', locale.value)}</option>
+                <option value="webhook">{localizeChannelType('webhook', locale.value)}</option>
               </select>
             </label>
           </div>

@@ -31,6 +31,7 @@ import { ForcePasswordChangeModal } from './components/ForcePasswordChangeModal.
 import { LoginPage } from './pages/LoginPage.jsx';
 import { connectEventsSocket } from './utils/wsClient.js';
 import { isLocaleLoaded } from './utils/i18n.js';
+import { localizeEventType } from './utils/statusLocalizer.js';
 import {
   initInitialRouteState,
   parseLocation,
@@ -132,7 +133,8 @@ export function App() {
       } else if (ev?.type === 'CameraEvent') {
         liveEvents.value = [ev, ...liveEvents.value].slice(0, 50);
         unreadEventsCount.value += 1;
-        pushToast(`Camera #${ev.camera_id}: ${ev.label || ev.event_type}`, 'info');
+        const evLabel = localizeEventType(ev.label || ev.event_type, locale.value);
+        pushToast(t.value('cameraEventToast', { id: ev.camera_id, label: evLabel }), 'info');
       } else if (ev?.type === 'AlertModeChanged') {
         alertModeState.value = {
           ...(alertModeState.value || {}),
@@ -176,7 +178,10 @@ export function App() {
             'error',
           );
         } else if (ev.state === 'awaiting_confirmation' || ev.state === 'docker_manual') {
-          pushToast(`SWatch v${ev.latest_version || ''} available`, 'info');
+          pushToast(
+            t.value('updateAvailableToast', { version: ev.latest_version || '' }),
+            'info',
+          );
         }
       }
     });

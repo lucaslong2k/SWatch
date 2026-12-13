@@ -12,6 +12,7 @@ import { apiRequest } from '../utils/apiClient.js';
 import { formatDateTimeMs } from '../utils/formatters.js';
 import { translate } from '../utils/i18n.js';
 import { navigate } from '../utils/router.js';
+import { localizeEventType } from '../utils/statusLocalizer.js';
 
 const SEVERITY_BADGE = {
   crit: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
@@ -36,7 +37,7 @@ function parseBboxes(bboxJson) {
 }
 
 export function EventsPage() {
-  const t = (k) => translate(locale.value, k);
+  const t = (k, params = null) => translate(locale.value, k, params);
   const [events, setEvents] = useState([]);
   const [cameras, setCameras] = useState([]);
   const [cameraFilter, setCameraFilter] = useState('');
@@ -250,12 +251,17 @@ export function EventsPage() {
                       SEVERITY_BADGE[ev.severity] || SEVERITY_BADGE.info
                     }`}
                   >
-                    {ev.severity}
+                    {ev.severity === 'crit'
+                      ? t('severityCrit')
+                      : ev.severity === 'warn'
+                        ? t('severityWarn')
+                        : t('severityInfo')}
                   </span>
                   <div class="min-w-0 flex-1 space-y-1">
                     <div class="text-sm font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                       <span class="break-words">
-                        {ev.camera_name || `Camera #${ev.camera_id}`} • {ev.label}
+                        {ev.camera_name || t('cameraNumberLabel', { id: ev.camera_id })} •{' '}
+                        {localizeEventType(ev.label || ev.event_type, locale.value)}
                       </span>
                       {hasAi && (
                         <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30">
@@ -274,7 +280,7 @@ export function EventsPage() {
                       )}
                     </div>
                     <div class="text-xs text-slate-500 dark:text-slate-400 break-all">
-                      {formatDateTimeMs(ev.start_time_ms)}
+                      {formatDateTimeMs(ev.start_time_ms, locale.value)}
                       {ev.topic ? ` • ${ev.topic}` : ''}
                       {ev.offsite_object_key ? ` • ${ev.offsite_object_key}` : ''}
                     </div>

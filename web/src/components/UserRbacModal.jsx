@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { X, KeyRound, UserPlus, Trash2 } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
-import { pushToast, t } from '../state/appStore.js';
+import { locale, pushToast, t } from '../state/appStore.js';
+import { localizeRole } from '../utils/statusLocalizer.js';
 
 export function UserRbacModal({ onClose }) {
   const [cameras, setCameras] = useState([]);
@@ -65,7 +66,7 @@ export function UserRbacModal({ onClose }) {
       await apiRequest('/api/v1/users', { method: 'POST', body: newUser });
       setNewUser({ username: '', password: '', role: 'viewer' });
       await loadAll();
-      pushToast('Đã tạo tài khoản', 'info');
+      pushToast(t.value('userCreatedToast'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
     }
@@ -103,7 +104,7 @@ export function UserRbacModal({ onClose }) {
           permissions: perms,
         },
       });
-      pushToast('Đã lưu phân quyền camera', 'info');
+      pushToast(t.value('permsSavedToast'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
     }
@@ -160,9 +161,9 @@ export function UserRbacModal({ onClose }) {
                     onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
                     class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-xs"
                   >
-                    <option value="viewer">viewer</option>
-                    <option value="operator">operator</option>
-                    <option value="admin">admin</option>
+                    <option value="viewer">{localizeRole('viewer', locale.value)}</option>
+                    <option value="operator">{localizeRole('operator', locale.value)}</option>
+                    <option value="admin">{localizeRole('admin', locale.value)}</option>
                   </select>
                 </div>
                 <button
@@ -182,13 +183,15 @@ export function UserRbacModal({ onClose }) {
                   >
                     <div class="min-w-0 truncate">
                       <span class="font-semibold">{u.username}</span>{' '}
-                      <span class="text-slate-500">({u.role})</span>
+                      <span class="text-slate-500">({localizeRole(u.role, locale.value)})</span>
                     </div>
                     <div class="flex items-center gap-1.5">
                       {u.role !== 'admin' && (
                         <button
                           type="button"
-                          onClick={() => loadPerms('user', u.id, `User: ${u.username}`)}
+                          onClick={() =>
+                            loadPerms('user', u.id, `${t.value('rbacSubjectUser')}: ${u.username}`)
+                          }
                           class="px-2 py-1 rounded bg-brand-500/15 text-brand-700 dark:text-brand-300 font-medium"
                         >
                           RBAC
@@ -225,7 +228,7 @@ export function UserRbacModal({ onClose }) {
                     aria-label={t.value('createApiKeyBtn')}
                     type="text"
                     required
-                    placeholder="Mobile / Script Client"
+                    placeholder={t.value('apiKeyNamePlaceholder')}
                     value={newKeyName}
                     onInput={(e) => setNewKeyName(e.target.value)}
                     class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-xs"
@@ -242,7 +245,7 @@ export function UserRbacModal({ onClose }) {
 
               {createdKeyToken && (
                 <div class="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs break-all">
-                  <strong>Token:</strong> {createdKeyToken}
+                  <strong>{t.value('apiKeyTokenLabel')}:</strong> {createdKeyToken}
                 </div>
               )}
 
@@ -259,7 +262,9 @@ export function UserRbacModal({ onClose }) {
                     <div class="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => loadPerms('api_key', k.id, `API Key: ${k.name}`)}
+                        onClick={() =>
+                          loadPerms('api_key', k.id, `${t.value('rbacSubjectApiKey')}: ${k.name}`)
+                        }
                         class="px-2 py-1 rounded bg-brand-500/15 text-brand-700 dark:text-brand-300 font-medium"
                       >
                         RBAC
@@ -300,12 +305,12 @@ export function UserRbacModal({ onClose }) {
                 <table class="w-full text-xs text-left">
                   <thead>
                     <tr class="border-b border-slate-200 dark:border-slate-700">
-                      <th class="py-2 pr-3">Camera</th>
-                      <th class="py-2 px-2">Live</th>
-                      <th class="py-2 px-2">Playback</th>
-                      <th class="py-2 px-2">Export</th>
+                      <th class="py-2 pr-3">{t.value('rbacColCamera')}</th>
+                      <th class="py-2 px-2">{t.value('rbacColLive')}</th>
+                      <th class="py-2 px-2">{t.value('rbacColPlayback')}</th>
+                      <th class="py-2 px-2">{t.value('rbacColExport')}</th>
                       <th class="py-2 px-2">PTZ</th>
-                      <th class="py-2 px-2">Configure</th>
+                      <th class="py-2 px-2">{t.value('rbacColConfigure')}</th>
                     </tr>
                   </thead>
                   <tbody>
