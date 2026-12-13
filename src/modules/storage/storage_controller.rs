@@ -2,6 +2,7 @@ use std::path::Path;
 
 use axum::Json;
 use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::StatusCode;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,13 +13,20 @@ use crate::cli::install_manifest::InstallManifest;
 use crate::middlewares::audit_logger::log_audit_event;
 use crate::middlewares::auth_guard::AuthUser;
 use crate::modules::cameras::camera_service::restart_camera_worker;
-use crate::utils::api_response::{ApiResponse, ApiResult, AppError};
+use crate::utils::api_response::{
+    ApiResponse, ApiResult, AppError, ERR_STORAGE_DEVICE_DISCONNECTED,
+};
 use crate::utils::path_validator::{normalize_clean_path, validate_volume_mount_path};
 use crate::utils::time_formatter::unix_now_ms;
 
+use super::block_device_inspector::{
+    NEAR_FULL_DEFAULT_THRESHOLD_PCT, find_mounted_info_for_path, inspect_block_devices,
+    is_path_on_os_disk, is_path_writable_fast, path_dev_id,
+};
 use super::fifo_pruner::enforce_volume_safety_and_prune;
 use super::storage_grant::{
-    StorageBrowseResponseDto, browse_storage_locations, ensure_volume_writable,
+    CreateStorageDirOutcome, StorageBrowseResponseDto, browse_storage_locations,
+    build_storage_grant_command, create_storage_subfolder, ensure_volume_writable,
 };
 use super::storage_pool::check_volume_health;
 
@@ -42,6 +50,16 @@ pub struct StorageVolumeDto {
     pub meta_valid: bool,
     pub segment_count: i64,
     pub swatch_used_bytes: i64,
+    pub on_os_disk: bool,
+    pub near_full: bool,
+    pub writable: bool,
+    pub is_external: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filesystem_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant_command: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +74,16 @@ pub struct CreateVolumeRequest {
     pub is_default: Option<bool>,
     #[serde(default)]
     pub apply_to_existing_cameras: bool,
+    #[serde(default)]
+    pub expected_dev_id: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateStorageDirRequest {
+    pub parent_path: String,
+    pub folder_name: String,
+    #[serde(default)]
+    pub expected_dev_id: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -129,6 +157,7 @@ pub fn list_volumes_with_health(state: &AppState) -> Result<Vec<StorageVolumeDto
         Ok(items)
     })?;
 
+    let block_snap = inspect_block_devices();
     let mut out = Vec::with_capacity(rows.len());
     for (
         id,
@@ -149,18 +178,41 @@ pub fn list_volumes_with_health(state: &AppState) -> Result<Vec<StorageVolumeDto
         let clean_mount = normalize_clean_path(Path::new(&mount_path))
             .to_string_lossy()
             .to_string();
+        let mount_ref = Path::new(&clean_mount);
         let health = check_volume_health(
-            Path::new(&clean_mount),
+            mount_ref,
             &uuid,
             &state.db_uuid,
             min_free_percent,
             reserved_free_bytes.max(0) as u64,
         )
         .ok();
+        let mount_accessible = health.as_ref().is_some_and(|h| h.mount_accessible);
         let effective_status = match health.as_ref() {
             Some(h) if !h.mount_accessible => "offline".to_string(),
             Some(h) if !h.meta_valid => "missing_meta".to_string(),
             _ => status,
+        };
+        let total_bytes = health.as_ref().map(|h| h.disk.total_bytes).unwrap_or(0);
+        let free_bytes = health.as_ref().map(|h| h.disk.free_bytes).unwrap_or(0);
+        let free_percent = health.as_ref().map(|h| h.disk.free_percent).unwrap_or(0.0);
+        let on_os_disk = mount_accessible && is_path_on_os_disk(mount_ref);
+        let near_full = total_bytes > 0
+            && (free_percent < min_free_percent.max(NEAR_FULL_DEFAULT_THRESHOLD_PCT)
+                || free_bytes < reserved_free_bytes.max(0) as u64);
+        let writable = mount_accessible && is_path_writable_fast(mount_ref);
+        let mounted_info = if mount_accessible {
+            find_mounted_info_for_path(&block_snap, mount_ref)
+        } else {
+            None
+        };
+        let is_external = mount_accessible && !on_os_disk && mounted_info.is_some_and(|m| m.is_external);
+        let filesystem_type = mounted_info.and_then(|m| m.filesystem_type.clone());
+        let device_label = mounted_info.and_then(|m| m.label.clone());
+        let grant_command = if mount_accessible && !writable {
+            Some(build_storage_grant_command(mount_ref))
+        } else {
+            None
         };
         out.push(StorageVolumeDto {
             id,
@@ -174,9 +226,9 @@ pub fn list_volumes_with_health(state: &AppState) -> Result<Vec<StorageVolumeDto
             retention_event_days: ret_ev,
             status: effective_status,
             is_default,
-            total_bytes: health.as_ref().map(|h| h.disk.total_bytes).unwrap_or(0),
-            free_bytes: health.as_ref().map(|h| h.disk.free_bytes).unwrap_or(0),
-            free_percent: health.as_ref().map(|h| h.disk.free_percent).unwrap_or(0.0),
+            total_bytes,
+            free_bytes,
+            free_percent,
             safety_floor_reached: health
                 .as_ref()
                 .map(|h| h.safety_floor_reached)
@@ -184,6 +236,13 @@ pub fn list_volumes_with_health(state: &AppState) -> Result<Vec<StorageVolumeDto
             meta_valid: health.as_ref().map(|h| h.meta_valid).unwrap_or(false),
             segment_count,
             swatch_used_bytes,
+            on_os_disk,
+            near_full,
+            writable,
+            is_external,
+            filesystem_type,
+            device_label,
+            grant_command,
         });
     }
     Ok(out)
@@ -238,6 +297,17 @@ pub async fn handle_create_volume(
     let ret_ev = req.retention_event_days.unwrap_or(30).clamp(1, 3650);
     let is_def = req.is_default.unwrap_or(false);
     let apply_existing = req.apply_to_existing_cameras;
+
+    if let Some(exp_dev) = req.expected_dev_id
+        && path_dev_id(&abs_path) != Some(exp_dev)
+    {
+        return Err(AppError::coded_params(
+            StatusCode::CONFLICT,
+            ERR_STORAGE_DEVICE_DISCONNECTED,
+            json!({ "path": mount_str }),
+            format!("Ổ lưu trữ tại '{mount_str}' đã thay đổi hoặc bị ngắt kết nối"),
+        ));
+    }
 
     ensure_volume_writable(&abs_path, &vol_uuid, &state.db_uuid, now_ms)?;
 
@@ -442,6 +512,37 @@ pub async fn handle_browse_storage(
     .await
     .map_err(|e| AppError::Internal(e.to_string()))??;
     Ok(ApiResponse::ok(res, "OK"))
+}
+
+pub async fn handle_create_storage_dir(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<CreateStorageDirRequest>,
+) -> ApiResult<CreateStorageDirOutcome> {
+    ensure_admin(&user)?;
+    let parent_path = req.parent_path;
+    let folder_name = req.folder_name;
+    let expected_dev_id = req.expected_dev_id;
+    let outcome = tokio::task::spawn_blocking(move || {
+        create_storage_subfolder(&parent_path, &folder_name, expected_dev_id)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))??;
+
+    if outcome.created {
+        log_audit_event(
+            &state.writer,
+            Some(user.user_id),
+            user.username,
+            "storage",
+            "storage_folder_created",
+            None,
+            user.client_ip,
+            json!({ "path": outcome.entry.path }),
+        );
+    }
+
+    Ok(ApiResponse::ok(outcome, "Đã tạo thư mục lưu trữ"))
 }
 
 pub async fn handle_update_volume(

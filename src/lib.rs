@@ -124,6 +124,10 @@ pub fn build_router(state: AppState) -> Router {
             get(storage_controller::handle_browse_storage),
         )
         .route(
+            "/storage/mkdir",
+            post(storage_controller::handle_create_storage_dir),
+        )
+        .route(
             "/storage/volumes",
             get(storage_controller::handle_list_volumes)
                 .post(storage_controller::handle_create_volume),

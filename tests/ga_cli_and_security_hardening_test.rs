@@ -1677,7 +1677,7 @@ async fn storage_unwritable_dir_returns_403_with_grant_command_and_no_sudo() {
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["success"], false);
     assert_eq!(body["code"], "STORAGE_PERMISSION_REQUIRED");
-    let expected_cmd = format!("sudo swatch storage grant \"{}\"", target_dir.display());
+    let expected_cmd = format!("sudo swatch storage grant '{}'", target_dir.display());
     assert_eq!(body["grant_command"], expected_cmd);
 
     state.writer.shutdown().await;

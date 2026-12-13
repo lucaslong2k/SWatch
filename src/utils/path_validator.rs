@@ -51,7 +51,7 @@ pub fn normalize_clean_path(path: &Path) -> PathBuf {
     }
 }
 
-fn resolve_existing_prefix(path: &Path) -> PathBuf {
+pub fn resolve_existing_prefix(path: &Path) -> PathBuf {
     let mut suffix: Vec<OsString> = Vec::new();
     let mut cursor = path.to_path_buf();
     while !cursor.exists() {

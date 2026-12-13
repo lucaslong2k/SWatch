@@ -1,3 +1,4 @@
+pub mod block_device_inspector;
 pub mod fifo_pruner;
 pub mod fmp4_box_builder;
 pub mod micro_fmp4_writer;

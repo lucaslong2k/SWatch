@@ -3,11 +3,20 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use axum::http::StatusCode;
 use serde::Serialize;
+use serde_json::{Map, Value, json};
 
 use crate::config::app_config::write_volume_meta;
+use crate::modules::storage::block_device_inspector::{
+    BlockDeviceSnapshot, NEAR_FULL_DEFAULT_THRESHOLD_PCT, UnmountedBlockDeviceDto,
+    find_mounted_info_for_path, inspect_block_devices, is_path_on_os_disk, is_path_writable_fast,
+    path_dev_id, shell_single_quote,
+};
 use crate::modules::storage::storage_pool::query_disk_space;
-use crate::utils::api_response::AppError;
+use crate::utils::api_response::{
+    AppError, ERR_STORAGE_DEVICE_DISCONNECTED, ERR_STORAGE_FOLDER_NAME_INVALID,
+};
 use crate::utils::path_validator::{
     canonical_comparable_key, normalize_clean_path, validate_no_traversal,
     validate_storage_grant_path,
@@ -32,18 +41,49 @@ pub struct StorageBrowseEntryDto {
     pub selectable: bool,
     pub total_bytes: u64,
     pub free_bytes: u64,
+    pub free_percent: f64,
+    pub on_os_disk: bool,
+    pub near_full: bool,
+    pub is_external: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filesystem_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dev_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_key: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_params: Option<Map<String, Value>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StorageBrowseResponseDto {
     pub current_path: Option<String>,
     pub parent_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_entry: Option<StorageBrowseEntryDto>,
     pub suggested_roots: Vec<StorageBrowseEntryDto>,
+    pub unmounted_devices: Vec<UnmountedBlockDeviceDto>,
     pub directories: Vec<StorageBrowseEntryDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateStorageDirOutcome {
+    pub created: bool,
+    pub entry: StorageBrowseEntryDto,
 }
 
 pub fn test_dir_writable(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
+    test_existing_dir_writable(dir)
+}
+
+pub fn test_existing_dir_writable(dir: &Path) -> io::Result<()> {
     let probe = dir.join(WRITE_PROBE_FILE);
     fs::write(&probe, b"ok")?;
     let _ = fs::remove_file(&probe);
@@ -143,20 +183,28 @@ fn grant_home_traverse_if_needed(target: &Path) -> bool {
 }
 
 pub fn build_storage_grant_command(path: &Path) -> String {
-    let escaped = path
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    format!("sudo swatch storage grant \"{escaped}\"")
+    format!(
+        "sudo swatch storage grant {}",
+        shell_single_quote(&path.to_string_lossy())
+    )
 }
 
 fn map_permission_error(path: &Path, err: io::Error) -> AppError {
     if err.kind() == io::ErrorKind::PermissionDenied {
-        let p = path.to_string_lossy();
+        let p = path.to_string_lossy().into_owned();
         AppError::StoragePermissionRequired {
             message: format!("Thư mục '{p}' chưa cấp quyền ghi cho dịch vụ SWatch."),
             grant_command: build_storage_grant_command(path),
+            path: p,
         }
+    } else if err.kind() == io::ErrorKind::NotFound {
+        let p = path.to_string_lossy().into_owned();
+        AppError::coded_params(
+            StatusCode::CONFLICT,
+            ERR_STORAGE_DEVICE_DISCONNECTED,
+            json!({ "path": p }),
+            format!("Ổ lưu trữ hoặc thư mục '{p}' không còn tồn tại"),
+        )
     } else {
         AppError::Internal(format!("Lỗi truy cập thư mục '{}': {err}", path.display()))
     }
@@ -174,25 +222,43 @@ pub fn ensure_volume_writable(
     write_volume_meta(abs_path, vol_uuid, db_uuid, now_ms)
 }
 
-fn entry_from_path(name: String, path: &Path, kind: &str) -> StorageBrowseEntryDto {
+fn entry_from_path(
+    name: String,
+    path: &Path,
+    kind: &str,
+    label_key: Option<&'static str>,
+    label_params: Option<Map<String, Value>>,
+    snap: &BlockDeviceSnapshot,
+) -> StorageBrowseEntryDto {
     let clean = normalize_clean_path(path);
     let path_str = clean.to_string_lossy().to_string();
     let selectable = validate_storage_grant_path(&path_str).is_ok();
     let writable = if clean.exists() {
-        let probe = clean.join(".swatch_browse_probe");
-        let ok = fs::write(&probe, b"1").is_ok();
-        if ok {
-            let _ = fs::remove_file(&probe);
-        }
-        ok
+        is_path_writable_fast(&clean)
     } else {
         clean
             .parent()
-            .is_some_and(|p| p.exists() && !fs::metadata(p).map(|m| m.permissions().readonly()).unwrap_or(true))
+            .is_some_and(|p| p.exists() && is_path_writable_fast(p))
     };
-    let (total_bytes, free_bytes) = query_disk_space(&clean)
-        .map(|d| (d.total_bytes, d.free_bytes))
-        .unwrap_or((0, 0));
+    let (total_bytes, free_bytes, free_percent) = query_disk_space(&clean)
+        .map(|d| (d.total_bytes, d.free_bytes, d.free_percent))
+        .unwrap_or((0, 0, 0.0));
+
+    let on_os_disk = is_path_on_os_disk(&clean);
+    let near_full = total_bytes > 0 && free_percent < NEAR_FULL_DEFAULT_THRESHOLD_PCT;
+    let dev_id = path_dev_id(&clean);
+    let mounted = find_mounted_info_for_path(snap, &clean);
+    let is_external = !on_os_disk && mounted.is_some_and(|m| m.is_external);
+    let filesystem_type = mounted.and_then(|m| m.filesystem_type.clone());
+    let device_label = mounted.and_then(|m| m.label.clone());
+    let device_path = mounted
+        .map(|m| m.device_path.clone())
+        .filter(|d| !d.is_empty());
+    let grant_command = if selectable && !writable {
+        Some(build_storage_grant_command(&clean))
+    } else {
+        None
+    };
 
     StorageBrowseEntryDto {
         name,
@@ -202,6 +268,17 @@ fn entry_from_path(name: String, path: &Path, kind: &str) -> StorageBrowseEntryD
         selectable,
         total_bytes,
         free_bytes,
+        free_percent,
+        on_os_disk,
+        near_full,
+        is_external,
+        filesystem_type,
+        device_label,
+        device_path,
+        dev_id,
+        grant_command,
+        label_key,
+        label_params,
     }
 }
 
@@ -217,84 +294,196 @@ fn is_forbidden_browse_path(path_text: &str) -> bool {
         .any(|root| norm == *root || norm.starts_with(&format!("{root}/")))
 }
 
+pub fn validate_new_folder_name(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > 120
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err(AppError::coded(
+            StatusCode::BAD_REQUEST,
+            ERR_STORAGE_FOLDER_NAME_INVALID,
+            "Tên thư mục không hợp lệ",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn create_storage_subfolder(
+    parent_raw: &str,
+    folder_raw: &str,
+    expected_dev_id: Option<u64>,
+) -> Result<CreateStorageDirOutcome, AppError> {
+    let folder_name = validate_new_folder_name(folder_raw)?;
+    let parent_valid = validate_no_traversal(parent_raw)?;
+    if !parent_valid.is_absolute() {
+        return Err(AppError::BadRequest(
+            "Đường dẫn thư mục cha phải là đường dẫn tuyệt đối".into(),
+        ));
+    }
+    let parent_norm_str = parent_valid.to_string_lossy().to_string();
+    if is_forbidden_browse_path(&parent_norm_str) {
+        return Err(AppError::Forbidden(
+            "Không được phép tạo thư mục trong đường dẫn hệ thống nhạy cảm".into(),
+        ));
+    }
+    if !parent_valid.is_dir() {
+        return Err(AppError::coded_params(
+            StatusCode::CONFLICT,
+            ERR_STORAGE_DEVICE_DISCONNECTED,
+            json!({ "path": parent_norm_str }),
+            format!("Ổ lưu trữ hoặc thư mục '{parent_norm_str}' không còn tồn tại"),
+        ));
+    }
+
+    let parent_clean = normalize_clean_path(&parent_valid);
+    let parent_clean_str = parent_clean.to_string_lossy().to_string();
+    if is_forbidden_browse_path(&parent_clean_str) {
+        return Err(AppError::Forbidden(
+            "Không được phép tạo thư mục trong đường dẫn hệ thống nhạy cảm".into(),
+        ));
+    }
+
+    if let Some(exp_dev) = expected_dev_id
+        && path_dev_id(&parent_clean) != Some(exp_dev)
+    {
+        return Err(AppError::coded_params(
+            StatusCode::CONFLICT,
+            ERR_STORAGE_DEVICE_DISCONNECTED,
+            json!({ "path": parent_clean_str }),
+            format!("Ổ lưu trữ tại '{parent_clean_str}' đã thay đổi hoặc bị rút ra"),
+        ));
+    }
+
+    let target = parent_clean.join(&folder_name);
+    let validated_target = validate_storage_grant_path(&target.to_string_lossy())?;
+
+    let created = if validated_target.is_dir() {
+        test_existing_dir_writable(&validated_target)
+            .map_err(|e| map_permission_error(&validated_target, e))?;
+        false
+    } else {
+        fs::create_dir(&validated_target)
+            .map_err(|e| map_permission_error(&validated_target, e))?;
+        if let Err(err) = test_existing_dir_writable(&validated_target) {
+            let _ = fs::remove_dir(&validated_target);
+            return Err(map_permission_error(&validated_target, err));
+        }
+        true
+    };
+
+    let snap = inspect_block_devices();
+    let entry = entry_from_path(folder_name, &validated_target, "dir", None, None, &snap);
+    Ok(CreateStorageDirOutcome { created, entry })
+}
+
 pub fn browse_storage_locations(
     data_dir: &Path,
     raw_path: Option<&str>,
 ) -> Result<StorageBrowseResponseDto, AppError> {
+    let snap = inspect_block_devices();
     let mut suggested_roots = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    let mut push_suggested = |name: String, p: PathBuf, kind: &str| {
+    let mut push_suggested = |name: String,
+                              p: PathBuf,
+                              kind: &str,
+                              label_key: Option<&'static str>,
+                              label_params: Option<Map<String, Value>>| {
         let clean = normalize_clean_path(&p);
         let key = canonical_comparable_key(&clean);
         if seen.insert(key) {
-            suggested_roots.push(entry_from_path(name, &clean, kind));
+            suggested_roots.push(entry_from_path(
+                name,
+                &clean,
+                kind,
+                label_key,
+                label_params,
+                &snap,
+            ));
         }
     };
 
+    // Prioritize mounted non-OS external/data drives first so admins spot them immediately
+    for m in &snap.mounted {
+        if m.mount_point == "/"
+            || m.mount_point.starts_with("/boot")
+            || m.mount_point.starts_with("/proc")
+            || m.mount_point.starts_with("/sys")
+            || m.mount_point.starts_with("/dev")
+            || m.mount_point.starts_with("/run")
+            || m.mount_point.starts_with("/snap")
+            || m.mount_point.starts_with("/var/lib/docker")
+        {
+            continue;
+        }
+        let title = match (&m.label, m.device_path.is_empty()) {
+            (Some(lbl), _) => format!("{lbl} ({})", m.mount_point),
+            (None, false) => format!("{} ({})", m.mount_point, m.device_path),
+            (None, true) => m.mount_point.clone(),
+        };
+        push_suggested(title, PathBuf::from(&m.mount_point), "mount", None, None);
+    }
+
     let default_rec = data_dir.join("recordings");
-    push_suggested("Default Recordings".to_string(), default_rec, "default");
+    push_suggested(
+        "Default Recordings".to_string(),
+        default_rec,
+        "default",
+        Some("storageSuggestedDefault"),
+        None,
+    );
 
-    {
-        if Path::new("/var/lib/swatch/recordings").exists() {
-            push_suggested(
-                "SWatch System (/var/lib/swatch/recordings)".to_string(),
-                PathBuf::from("/var/lib/swatch/recordings"),
-                "default",
-            );
-        }
+    if Path::new("/var/lib/swatch/recordings").exists() {
+        let mut params = Map::new();
+        params.insert(
+            "path".to_string(),
+            Value::String("/var/lib/swatch/recordings".to_string()),
+        );
+        push_suggested(
+            "SWatch System (/var/lib/swatch/recordings)".to_string(),
+            PathBuf::from("/var/lib/swatch/recordings"),
+            "default",
+            Some("storageSuggestedSystem"),
+            Some(params),
+        );
+    }
 
-        let disks = sysinfo::Disks::new_with_refreshed_list();
-        for disk in disks.list() {
-            let mp = disk.mount_point();
-            let mp_str = mp.to_string_lossy();
-            if mp_str == "/"
-                || mp_str.starts_with("/boot")
-                || mp_str.starts_with("/proc")
-                || mp_str.starts_with("/sys")
-                || mp_str.starts_with("/dev")
-                || mp_str.starts_with("/run")
-                || mp_str.starts_with("/snap")
-                || mp_str.starts_with("/var/lib/docker")
-            {
-                continue;
-            }
-            let label = disk.name().to_string_lossy();
-            let title = if label.is_empty() {
-                mp_str.to_string()
-            } else {
-                format!("{mp_str} ({label})")
-            };
-            push_suggested(title, mp.to_path_buf(), "mount");
-        }
-
-        for base in ["/mnt", "/media", "/data"] {
-            let bp = Path::new(base);
-            if bp.is_dir() {
-                push_suggested(base.to_string(), bp.to_path_buf(), "root");
-                if let Ok(entries) = fs::read_dir(bp) {
-                    for ent in entries.flatten().take(12) {
-                        let ep = ent.path();
-                        if ep.is_dir() {
-                            let fname = ent.file_name().to_string_lossy().to_string();
-                            push_suggested(format!("{base}/{fname}"), ep, "mount");
-                        }
+    for base in ["/mnt", "/media", "/data"] {
+        let bp = Path::new(base);
+        if bp.is_dir() {
+            push_suggested(base.to_string(), bp.to_path_buf(), "root", None, None);
+            if let Ok(entries) = fs::read_dir(bp) {
+                for ent in entries.flatten().take(12) {
+                    let ep = ent.path();
+                    if ep.is_dir() {
+                        let fname = ent.file_name().to_string_lossy().to_string();
+                        push_suggested(format!("{base}/{fname}"), ep, "mount", None, None);
                     }
                 }
             }
         }
-        if let Ok(entries) = fs::read_dir("/home") {
-            for ent in entries.flatten().take(8) {
-                let ep = ent.path();
-                if ep.is_dir() {
-                    let uname = ent.file_name().to_string_lossy().to_string();
-                    if !uname.starts_with('.') {
-                        push_suggested(
-                            format!("Home ({uname}/recordings)"),
-                            ep.join("recordings"),
-                            "home_suggested",
-                        );
-                    }
+    }
+    if let Ok(entries) = fs::read_dir("/home") {
+        for ent in entries.flatten().take(8) {
+            let ep = ent.path();
+            if ep.is_dir() {
+                let uname = ent.file_name().to_string_lossy().to_string();
+                if !uname.starts_with('.') {
+                    let mut params = Map::new();
+                    params.insert("user".to_string(), Value::String(uname.clone()));
+                    push_suggested(
+                        format!("Home ({uname}/recordings)"),
+                        ep.join("recordings"),
+                        "home_suggested",
+                        Some("storageSuggestedHome"),
+                        Some(params),
+                    );
                 }
             }
         }
@@ -302,6 +491,7 @@ pub fn browse_storage_locations(
 
     let mut current_path = None;
     let mut parent_path = None;
+    let mut current_entry = None;
     let mut directories = Vec::new();
 
     if let Some(raw) = raw_path.map(str::trim).filter(|s| !s.is_empty()) {
@@ -320,8 +510,22 @@ pub fn browse_storage_locations(
             ));
         }
 
-        current_path = Some(abs_str);
+        if !abs.exists() {
+            return Err(AppError::coded_params(
+                StatusCode::CONFLICT,
+                ERR_STORAGE_DEVICE_DISCONNECTED,
+                json!({ "path": abs_str }),
+                format!("Ổ lưu trữ hoặc thư mục '{abs_str}' không còn tồn tại"),
+            ));
+        }
+
+        current_path = Some(abs_str.clone());
         parent_path = abs.parent().map(|p| p.to_string_lossy().to_string());
+        let cur_name = abs
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| abs_str.clone());
+        current_entry = Some(entry_from_path(cur_name, &abs, "dir", None, None, &snap));
 
         if abs.is_dir() {
             let mut subdirs: Vec<(String, PathBuf)> = fs::read_dir(&abs)
@@ -341,7 +545,7 @@ pub fn browse_storage_locations(
                 .collect();
             subdirs.sort_by_key(|a| a.0.to_lowercase());
             for (name, p) in subdirs.into_iter().take(150) {
-                directories.push(entry_from_path(name, &p, "dir"));
+                directories.push(entry_from_path(name, &p, "dir", None, None, &snap));
             }
         }
     }
@@ -349,7 +553,9 @@ pub fn browse_storage_locations(
     Ok(StorageBrowseResponseDto {
         current_path,
         parent_path,
+        current_entry,
         suggested_roots,
+        unmounted_devices: snap.unmounted_external,
         directories,
     })
 }

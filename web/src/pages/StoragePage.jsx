@@ -1,10 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
   AlertTriangle,
-  ArrowUp,
-  Check,
   Edit3,
-  Folder,
   FolderOpen,
   HardDrive,
   Plus,
@@ -18,6 +15,7 @@ import { formatBytes } from '../utils/formatters.js';
 import { authUser, pushToast, refreshStorageVolumes, storageVolumes, t } from '../state/appStore.js';
 import { DiskSafetyBar } from '../components/DiskSafetyBar.jsx';
 import { StorageGrantBox } from '../components/StorageGrantBox.jsx';
+import { StoragePickerPanel } from '../components/StoragePickerPanel.jsx';
 import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
 
 const EMPTY_FORM = {
@@ -39,16 +37,6 @@ function inferVolumeName(pathStr) {
   return parts[parts.length - 1] || '';
 }
 
-function joinChildPath(basePath, childName) {
-  const cleanChild = (childName || '').trim().replace(/^[\\/]+|[\\/]+$/g, '');
-  if (!cleanChild || cleanChild.includes('..') || cleanChild.includes('/') || cleanChild.includes('\\')) {
-    return null;
-  }
-  const sep = basePath.includes('\\') && !basePath.includes('/') ? '\\' : '/';
-  const cleanBase = basePath.replace(/[\\/]+$/, '');
-  return `${cleanBase}${sep}${cleanChild}`;
-}
-
 export function StoragePage() {
   const isAdmin = authUser.value?.user?.role === 'admin';
   const [loading, setLoading] = useState(true);
@@ -59,10 +47,7 @@ export function StoragePage() {
   const [saving, setSaving] = useState(false);
 
   const [browserOpen, setBrowserOpen] = useState(false);
-  const [browseLoading, setBrowseLoading] = useState(false);
-  const [browseError, setBrowseError] = useState('');
-  const [browseData, setBrowseData] = useState(null);
-  const [newSubfolder, setNewSubfolder] = useState('');
+  const [selectedEntry, setSelectedEntry] = useState(null);
 
   const [defaultConfirmVol, setDefaultConfirmVol] = useState(null);
   const [defaultApplyCameras, setDefaultApplyCameras] = useState(true);
@@ -82,27 +67,12 @@ export function StoragePage() {
     loadVolumes();
   }, []);
 
-  const loadBrowse = async (targetPath = '') => {
-    setBrowseLoading(true);
-    setBrowseError('');
-    try {
-      const qs = targetPath ? `?path=${encodeURIComponent(targetPath)}` : '';
-      const data = await apiRequest(`/api/v1/storage/browse${qs}`);
-      setBrowseData(data);
-    } catch (err) {
-      setBrowseError(err.message);
-    } finally {
-      setBrowseLoading(false);
-    }
-  };
-
   const openCreate = () => {
     setForm(EMPTY_FORM);
     setFormError('');
     setFormGrantCommand('');
-    setBrowserOpen(false);
-    setBrowseError('');
-    setNewSubfolder('');
+    setSelectedEntry(null);
+    setBrowserOpen(true);
     setModalVol('new');
   };
 
@@ -120,36 +90,26 @@ export function StoragePage() {
     });
     setFormError('');
     setFormGrantCommand('');
+    setSelectedEntry(null);
     setBrowserOpen(false);
     setModalVol(vol);
   };
 
-  const selectMountPath = (pickedPath) => {
+  const selectMountEntry = (entry) => {
+    const pickedPath = entry?.path || '';
+    const suggestedName = entry?.device_label?.trim() || inferVolumeName(pickedPath);
     setForm((prev) => ({
       ...prev,
       mount_path: pickedPath,
-      name: prev.name.trim() ? prev.name : inferVolumeName(pickedPath),
+      name: prev.name.trim() ? prev.name : suggestedName,
     }));
+    setSelectedEntry(entry || null);
     setFormError('');
     setFormGrantCommand('');
   };
 
   const handleToggleBrowser = () => {
-    const next = !browserOpen;
-    setBrowserOpen(next);
-    if (next) {
-      loadBrowse(form.mount_path.trim());
-    }
-  };
-
-  const handleAppendSubfolder = () => {
-    const base = browseData?.current_path || form.mount_path.trim();
-    if (!base) return;
-    const joined = joinChildPath(base, newSubfolder);
-    if (!joined) return;
-    selectMountPath(joined);
-    setNewSubfolder('');
-    setBrowserOpen(false);
+    setBrowserOpen((prev) => !prev);
   };
 
   const handleSave = async (e) => {
@@ -170,13 +130,22 @@ export function StoragePage() {
         is_default: Boolean(form.is_default),
       };
       if (modalVol === 'new') {
+        const trimmedMountPath = form.mount_path.trim();
+        const createBody = {
+          ...payload,
+          mount_path: trimmedMountPath,
+          apply_to_existing_cameras: Boolean(form.is_default && form.apply_to_existing_cameras),
+        };
+        if (
+          selectedEntry &&
+          selectedEntry.path === trimmedMountPath &&
+          typeof selectedEntry.dev_id === 'number'
+        ) {
+          createBody.expected_dev_id = selectedEntry.dev_id;
+        }
         await apiRequest('/api/v1/storage/volumes', {
           method: 'POST',
-          body: {
-            ...payload,
-            mount_path: form.mount_path.trim(),
-            apply_to_existing_cameras: Boolean(form.is_default && form.apply_to_existing_cameras),
-          },
+          body: createBody,
         });
       } else {
         await apiRequest(`/api/v1/storage/volumes/${modalVol.id}`, {
@@ -257,6 +226,21 @@ export function StoragePage() {
   };
 
   const volumes = storageVolumes.value || [];
+  const activeEntry =
+    modalVol === 'new' && selectedEntry && selectedEntry.path === form.mount_path.trim()
+      ? selectedEntry
+      : null;
+  const activeFreePct =
+    activeEntry && typeof activeEntry.free_percent === 'number' ? activeEntry.free_percent : 100;
+  const activeNearFull = Boolean(
+    activeEntry &&
+      activeEntry.total_bytes > 0 &&
+      (activeEntry.near_full ||
+        activeFreePct < Number(form.min_free_percent || 10) ||
+        activeEntry.free_bytes < Math.max(0, Number(form.reserved_free_gb || 0)) * 1073741824),
+  );
+  const activeOnOsDisk = Boolean(activeEntry?.on_os_disk);
+  const activeReadOnly = Boolean(activeEntry && activeEntry.writable === false);
 
   return (
     <div class="space-y-5">
@@ -509,158 +493,63 @@ export function StoragePage() {
                     required
                     value={form.mount_path}
                     onInput={(e) => {
-                      setForm({ ...form, mount_path: e.target.value });
+                      const val = e.target.value;
+                      setForm({ ...form, mount_path: val });
+                      if (selectedEntry && selectedEntry.path !== val.trim()) {
+                        setSelectedEntry(null);
+                      }
                       setFormError('');
                       setFormGrantCommand('');
                     }}
                     class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b110e] text-sm font-mono"
                   />
 
-                  {browserOpen && (
-                    <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b110e] space-y-2.5">
-                      {browseLoading && <div class="text-slate-500">{t.value('loadingLabel')}</div>}
-                      {browseError && (
-                        <div class="text-rose-600 dark:text-rose-400 break-words">{browseError}</div>
+                  {activeEntry && (activeOnOsDisk || activeNearFull || activeReadOnly) && (
+                    <div class="space-y-2">
+                      {activeOnOsDisk && (
+                        <div
+                          role="status"
+                          class="p-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200 flex items-start gap-2"
+                        >
+                          <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                          <div class="space-y-0.5 min-w-0">
+                            <div class="font-semibold">{t.value('storageWarnOsDiskTitle')}</div>
+                            <div class="text-[11px] opacity-90">{t.value('storageWarnOsDiskDesc')}</div>
+                          </div>
+                        </div>
                       )}
-                      {browseData && (
-                        <>
-                          {browseData.suggested_roots?.length > 0 && (
-                            <div class="space-y-1.5">
-                              <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
-                                {t.value('browseSuggestedTitle')}
-                              </div>
-                              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                                {browseData.suggested_roots.map((item) => (
-                                  <div
-                                    key={item.path}
-                                    class="flex items-center justify-between gap-1.5 p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a15]"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => loadBrowse(item.path)}
-                                      class="min-w-0 text-left flex-1 hover:text-brand-500 cursor-pointer"
-                                    >
-                                      <div class="font-semibold text-slate-800 dark:text-slate-100 truncate">
-                                        {item.name}
-                                      </div>
-                                      <div class="text-[10px] font-mono text-slate-500 truncate">
-                                        {item.path}
-                                      </div>
-                                      {item.total_bytes > 0 && (
-                                        <div class="text-[10px] text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                          {formatBytes(item.free_bytes)} free
-                                        </div>
-                                      )}
-                                    </button>
-                                    {item.selectable && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          selectMountPath(item.path);
-                                          setBrowserOpen(false);
-                                        }}
-                                        class="shrink-0 p-1.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
-                                        title={t.value('browseUseThisFolder')}
-                                      >
-                                        <Check class="w-3.5 h-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
+                      {activeNearFull && (
+                        <div
+                          role="status"
+                          class="p-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200 flex items-start gap-2"
+                        >
+                          <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+                          <div class="space-y-0.5 min-w-0">
+                            <div class="font-semibold">
+                              {t.value('storageWarnNearFullTitle', { pct: activeFreePct.toFixed(1) })}
                             </div>
-                          )}
-
-                          {browseData.current_path && (
-                            <div class="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                              <div class="flex flex-wrap items-center justify-between gap-2">
-                                <div class="font-mono text-[11px] text-slate-700 dark:text-slate-300 break-all">
-                                  {browseData.current_path}
-                                </div>
-                                <div class="flex items-center gap-1.5 shrink-0">
-                                  {browseData.parent_path && (
-                                    <button
-                                      type="button"
-                                      onClick={() => loadBrowse(browseData.parent_path)}
-                                      class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-200/60 dark:hover:bg-white/10 cursor-pointer"
-                                    >
-                                      <ArrowUp class="w-3 h-3" />
-                                      <span>{t.value('browseUpBtn')}</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      selectMountPath(browseData.current_path);
-                                      setBrowserOpen(false);
-                                    }}
-                                    class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
-                                  >
-                                    <Check class="w-3 h-3" />
-                                    <span>{t.value('browseUseThisFolder')}</span>
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div class="flex items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  value={newSubfolder}
-                                  placeholder={t.value('browseNewSubfolderPlaceholder')}
-                                  onInput={(e) => setNewSubfolder(e.target.value)}
-                                  class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a15] text-xs"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={handleAppendSubfolder}
-                                  disabled={!newSubfolder.trim()}
-                                  class="px-2.5 py-1.5 rounded-lg bg-brand-500 text-white font-semibold hover:bg-brand-600 disabled:opacity-50 cursor-pointer shrink-0"
-                                >
-                                  {t.value('browseAppendSubfolderBtn')}
-                                </button>
-                              </div>
-
-                              {browseData.directories?.length > 0 && (
-                                <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
-                                  <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
-                                    {t.value('browseSubfoldersTitle')}
-                                  </div>
-                                  {browseData.directories.map((dir) => (
-                                    <div
-                                      key={dir.path}
-                                      class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-200/60 dark:hover:bg-white/5"
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => loadBrowse(dir.path)}
-                                        class="min-w-0 flex-1 flex items-center gap-2 text-left cursor-pointer"
-                                      >
-                                        <Folder class="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                                        <span class="truncate text-slate-800 dark:text-slate-200">
-                                          {dir.name}
-                                        </span>
-                                      </button>
-                                      {dir.selectable && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            selectMountPath(dir.path);
-                                            setBrowserOpen(false);
-                                          }}
-                                          class="shrink-0 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
-                                        >
-                                          {t.value('browseUseThisFolder')}
-                                        </button>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </>
+                            <div class="text-[11px] opacity-90">{t.value('storageWarnNearFullDesc')}</div>
+                          </div>
+                        </div>
+                      )}
+                      {activeReadOnly && activeEntry.grant_command && !formGrantCommand && (
+                        <StorageGrantBox
+                          command={activeEntry.grant_command}
+                          message={t.value('storageBadgeReadOnly')}
+                        />
                       )}
                     </div>
+                  )}
+
+                  {browserOpen && (
+                    <StoragePickerPanel
+                      initialPath={form.mount_path.trim()}
+                      onSelectEntry={(entry) => {
+                        selectMountEntry(entry);
+                        setBrowserOpen(false);
+                      }}
+                      onClose={() => setBrowserOpen(false)}
+                    />
                   )}
                 </div>
               )}
