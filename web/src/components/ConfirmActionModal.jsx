@@ -45,9 +45,9 @@ export function ConfirmActionModal({
         aria-modal="true"
         aria-labelledby={TITLE_ID}
         onClick={(e) => e.stopPropagation()}
-        class="w-full max-w-md min-w-0 rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden"
+        class="w-full max-w-md max-h-[90dvh] flex flex-col min-w-0 rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden"
       >
-        <div class="flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+        <div class="flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <h3
             id={TITLE_ID}
             class="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2 min-w-0"
@@ -68,7 +68,7 @@ export function ConfirmActionModal({
           </button>
         </div>
 
-        <div class="p-5 space-y-3 text-xs">
+        <div class="p-5 overflow-y-auto space-y-3 text-xs">
           <p class="text-slate-600 dark:text-slate-300 leading-relaxed break-words">{message}</p>
           {itemLabel && (
             <div class="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-slate-800 font-semibold text-slate-900 dark:text-white break-words">
@@ -77,7 +77,7 @@ export function ConfirmActionModal({
           )}
         </div>
 
-        <div class="flex flex-wrap justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-white/[0.02]">
+        <div class="flex flex-wrap justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-white/[0.02] shrink-0">
           <button
             type="button"
             disabled={busy}

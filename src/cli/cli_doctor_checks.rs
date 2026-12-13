@@ -1,6 +1,6 @@
 use std::ffi::CStr;
 use std::fs::{self, OpenOptions};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use super::cli_doctor::{CheckStatus, DoctorCheck, DoctorContext};
 use super::cli_readonly_db::open_readonly_pool_optional;
 use super::cli_runner::SYSTEMD_SERVICE_PATH;
 use super::cli_runtime_health::read_runtime_health;
+use super::cli_runtime_listener::{probe_listener, resolve_effective_listener};
 use super::cli_storage_ops::check_storage_volumes;
 use super::install_manifest::{ManifestPaths, manifest_path_for, map_system_path};
 use super::single_instance_guard::is_daemon_lock_held;
@@ -413,13 +414,11 @@ fn configured_http_port(ctx: &DoctorContext) -> u16 {
 }
 
 fn check_http_port(ctx: &DoctorContext) -> DoctorCheck {
-    let port = configured_http_port(ctx);
+    let db_port = configured_http_port(ctx);
+    let listener = resolve_effective_listener(&ctx.data_dir, Some(db_port));
+    let port = listener.port;
     let measured = format!("tcp/{port}");
-    let reachable = TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], port)),
-        Duration::from_millis(300),
-    )
-    .is_ok();
+    let reachable = probe_listener(&listener.host, port, Duration::from_millis(300)).is_some();
     if reachable && is_daemon_lock_held(&ctx.data_dir) {
         return pass(
             "http_port",
@@ -666,17 +665,18 @@ fn check_camera_connectivity(ctx: &DoctorContext) -> DoctorCheck {
             .map(|(name, ip, port)| {
                 scope.spawn(move || {
                     let clean_host = ip.trim().trim_start_matches('[').trim_end_matches(']');
-                    let reachable = (clean_host, *port)
-                        .to_socket_addrs()
-                        .ok()
-                        .is_some_and(|addrs| {
-                            addrs
-                                .filter(|addr| is_probe_ip_safe(addr.ip()))
-                                .any(|addr| {
-                                    TcpStream::connect_timeout(&addr, CAMERA_CONNECT_TIMEOUT)
-                                        .is_ok()
-                                })
-                        });
+                    let reachable =
+                        (clean_host, *port)
+                            .to_socket_addrs()
+                            .ok()
+                            .is_some_and(|addrs| {
+                                addrs
+                                    .filter(|addr| is_probe_ip_safe(addr.ip()))
+                                    .any(|addr| {
+                                        TcpStream::connect_timeout(&addr, CAMERA_CONNECT_TIMEOUT)
+                                            .is_ok()
+                                    })
+                            });
                     (!reachable).then(|| format!("{name} ({clean_host}:{port})"))
                 })
             })

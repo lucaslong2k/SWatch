@@ -117,9 +117,9 @@ function SegmentsTable({ segments, loc, onTogglePin, onViewTimeline }) {
                 {formatDateTimeMs(seg.start_time_ms, loc)}
               </td>
               <td class="px-4 py-2.5 whitespace-nowrap">
-                {seg.video_codec.toUpperCase()}
-                {seg.audio_codec ? `+${seg.audio_codec.toUpperCase()}` : ''} • {seg.width}x
-                {seg.height}
+                {(seg.video_codec || 'h264').toUpperCase()}
+                {seg.audio_codec ? `+${seg.audio_codec.toUpperCase()}` : ''} • {seg.width || 0}x
+                {seg.height || 0}
               </td>
               <td class="px-4 py-2.5 whitespace-nowrap tabular-nums">{formatDurationMs(seg.duration_ms, loc)}</td>
               <td class="px-4 py-2.5 whitespace-nowrap tabular-nums">{formatBytes(seg.size_bytes)}</td>
@@ -170,8 +170,12 @@ export function RecordingsListPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [viewMode, setViewMode] = useState('grouped');
   const [expandedHours, setExpandedHours] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const loadSegments = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const qs = new URLSearchParams({ limit: '200' });
       if (cameraFilter) qs.set('camera_id', cameraFilter);
@@ -183,7 +187,10 @@ export function RecordingsListPage() {
       setCameras(cams || []);
       setSegments(segs?.items || []);
     } catch (err) {
+      setLoadError(err.message);
       pushToast(err.message, 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -307,7 +314,25 @@ export function RecordingsListPage() {
         </div>
       </div>
 
-      {segments.length === 0 ? (
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadSegments}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t.value('retryBtn')}
+          </button>
+        </div>
+      )}
+
+      {loading && segments.length === 0 ? (
+        <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
+      ) : segments.length === 0 ? (
         <div class="rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] p-8 text-center text-sm text-slate-500">
           {t.value('noSegments')}
         </div>

@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { locale, pushToast } from '../state/appStore.js';
 import { apiRequest } from '../utils/apiClient.js';
 import { copyTextToClipboard } from '../utils/clipboard.js';
@@ -12,6 +12,19 @@ export function ShareLinkModal({ cameraId, cameraName, fromMs, toMs, onClose, on
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState(null);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !submitting) onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [submitting, onClose]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -47,22 +60,35 @@ export function ShareLinkModal({ cameraId, cameraName, fromMs, toMs, onClose, on
         return;
       }
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       pushToast(fullUrl, 'info');
     }
   };
 
   return (
-    <div class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-      <div class="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-white dark:bg-[#111a15] border border-slate-200 dark:border-emerald-950/70 shadow-2xl p-5 space-y-4">
+    <div
+      class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={() => {
+        if (!submitting) onClose?.();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-link-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        class="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-white dark:bg-[#111a15] border border-slate-200 dark:border-emerald-950/70 shadow-2xl p-5 space-y-4"
+      >
         <div class="flex items-center justify-between gap-2">
-          <h2 class="text-base font-bold text-slate-900 dark:text-white truncate">
+          <h2 id="share-link-modal-title" class="text-base font-bold text-slate-900 dark:text-white truncate">
             {t('shareModalTitle')}
           </h2>
           <button
             type="button"
             onClick={onClose}
+            aria-label={t('close')}
             class="px-2 py-1 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             ✕
@@ -113,7 +139,7 @@ export function ShareLinkModal({ cameraId, cameraName, fromMs, toMs, onClose, on
                 onClick={onClose}
                 class="h-9 px-3.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
               >
-                ✕
+                {t('cancel')}
               </button>
               <button
                 type="submit"

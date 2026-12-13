@@ -264,7 +264,8 @@ impl RetinaIngestSource {
         {
             Ok((info, _)) => Ok(info),
             Err((err, audio_was_setup)) if should_retry_video_only(audio_was_setup, &err) => {
-                let first_line = crate::utils::crypto_helper::redact_url_credentials(&err.to_string());
+                let first_line =
+                    crate::utils::crypto_helper::redact_url_credentials(&err.to_string());
                 let brief = first_line.lines().next().unwrap_or(&first_line);
                 tracing::warn!(
                     "RTSP {transport_label} (video+audio) thất bại ({brief}); tự động thử lại {transport_label} với video-only SETUP"
@@ -381,7 +382,9 @@ impl CameraIngestSource for RetinaIngestSource {
                 match self.connect_once(tcp.clone(), true, "TCP").await {
                     Ok((info, _)) => Ok(info),
                     Err((tcp_err, tcp_audio_setup)) => {
-                        let brief = crate::utils::crypto_helper::redact_url_credentials(&tcp_err.to_string());
+                        let brief = crate::utils::crypto_helper::redact_url_credentials(
+                            &tcp_err.to_string(),
+                        );
                         let first_line = brief.lines().next().unwrap_or("TCP handshake failed");
                         if should_retry_video_only(tcp_audio_setup, &tcp_err) {
                             tracing::warn!(
@@ -438,8 +441,8 @@ impl CameraIngestSource for RetinaIngestSource {
             let Some(item_res) = next_item else {
                 return Ok(None);
             };
-            let item = item_res
-                .map_err(|e| AppError::BadGateway(format!("Lỗi đọc gói RTP/RTSP: {e}")))?;
+            let item =
+                item_res.map_err(|e| AppError::BadGateway(format!("Lỗi đọc gói RTP/RTSP: {e}")))?;
             let now_ms = unix_now_ms();
 
             match item {

@@ -37,6 +37,7 @@ use swatch::db::sqlite_pool::SqlitePool;
 use swatch::modules::cameras::camera_service::stop_all_camera_workers;
 use swatch::modules::ingest::media_hub::MediaHub;
 use swatch::modules::ingest::media_packet::{StreamCodecInfo, VideoCodecType};
+use swatch::modules::storage::storage_pool::DiskSpaceStats;
 use swatch::modules::system::update_binary_swapper::{
     ApplyStagedConfig, ApplyStagedOutcome, RestartAction, apply_staged_update_with_hook,
     rollback_to_previous_with_hook,
@@ -50,7 +51,6 @@ use swatch::modules::system::updater_service::{
     parse_check_times_input, read_update_status_file, release_binary_filename,
     retry_staged_apply_gate, validate_and_verify_manifest,
 };
-use swatch::modules::storage::storage_pool::DiskSpaceStats;
 use swatch::utils::ed25519_verifier::{
     ALLOW_TEST_KEYS_ENV, CanonicalManifestFields, TEST_TRUSTED_PUBKEYS_ENV,
     canonical_manifest_payload, canonical_release_payload, derive_public_key_hex, sign_ed25519_hex,
@@ -75,7 +75,10 @@ fn install_trusted_test_pubkeys() {
         let backup_pub = derive_public_key_hex(TEST_BACKUP_SEED_HEX).unwrap();
         unsafe {
             std::env::set_var(ALLOW_TEST_KEYS_ENV, "1");
-            std::env::set_var(TEST_TRUSTED_PUBKEYS_ENV, format!("{primary_pub},{backup_pub}"));
+            std::env::set_var(
+                TEST_TRUSTED_PUBKEYS_ENV,
+                format!("{primary_pub},{backup_pub}"),
+            );
         }
     });
 }
@@ -94,9 +97,7 @@ fn next_versions() -> (String, String, String) {
 }
 
 fn build_executable_payload(version: &str, pad_byte: u8) -> Vec<u8> {
-    let script = format!(
-        "#!/bin/sh\necho '{{\"product_version\":\"{version}\"}}'\nexit 0\n#"
-    );
+    let script = format!("#!/bin/sh\necho '{{\"product_version\":\"{version}\"}}'\nexit 0\n#");
     let mut bytes = script.into_bytes();
     let target_len = (MIN_DOWNLOAD_BYTES as usize) + 64;
     if bytes.len() < target_len {
@@ -405,7 +406,8 @@ async fn updater_rejects_bad_signature_and_sha256_blocks_major_and_honors_backof
     let (base_url, srv_state, srv_handle) = spawn_release_server(Vec::new(), bin_map).await;
     let manifest_url = format!("{base_url}/latest-manifest.json");
 
-    let untrusted = build_signed_manifest(&next_patch, &base_url, TEST_UNTRUSTED_SEED_HEX, &payloads);
+    let untrusted =
+        build_signed_manifest(&next_patch, &base_url, TEST_UNTRUSTED_SEED_HEX, &payloads);
     *srv_state.manifest_bytes.lock().unwrap() = serde_json::to_vec(&untrusted).unwrap();
     let err = check_for_updates_with_options(
         &state,
@@ -435,7 +437,11 @@ async fn updater_rejects_bad_signature_and_sha256_blocks_major_and_honors_backof
     let mut corrupted = payloads[current_arch_key()].clone();
     let last_idx = corrupted.len() - 1;
     corrupted[last_idx] ^= 0xFF;
-    srv_state.binaries.lock().unwrap().insert(cur_file, corrupted);
+    srv_state
+        .binaries
+        .lock()
+        .unwrap()
+        .insert(cur_file, corrupted);
 
     let sha_err = check_for_updates_with_options(
         &state,
@@ -458,8 +464,12 @@ async fn updater_rejects_bad_signature_and_sha256_blocks_major_and_honors_backof
     assert!(!apply_trigger_path(dir.path()).exists());
 
     let major_payloads = three_arch_payloads(&next_major);
-    let major_manifest =
-        build_signed_manifest(&next_major, &base_url, TEST_PRIMARY_SEED_HEX, &major_payloads);
+    let major_manifest = build_signed_manifest(
+        &next_major,
+        &base_url,
+        TEST_PRIMARY_SEED_HEX,
+        &major_payloads,
+    );
     *srv_state.manifest_bytes.lock().unwrap() = serde_json::to_vec(&major_manifest).unwrap();
     let major_status = check_for_updates_with_options(
         &state,
@@ -534,7 +544,10 @@ async fn apply_gate_defers_when_busy_and_bypasses_after_24h() {
     assert_eq!(deferred1.status, "StagedPendingGate");
     assert_eq!(deferred1.deferred_count, 1);
     assert_eq!(deferred1.first_deferred_at_ms, Some(t0));
-    assert_eq!(deferred1.next_check_at_ms, Some(t0 + GATE_RETRY_INTERVAL_MS));
+    assert_eq!(
+        deferred1.next_check_at_ms,
+        Some(t0 + GATE_RETRY_INTERVAL_MS)
+    );
     assert!(!apply_trigger_path(dir.path()).exists());
 
     let deferred2 = retry_staged_apply_gate(&state, t0 + GATE_RETRY_INTERVAL_MS)
@@ -558,7 +571,8 @@ async fn apply_gate_defers_when_busy_and_bypasses_after_24h() {
 }
 
 #[tokio::test]
-async fn apply_staged_succeeds_rolls_back_on_health_failure_within_60s_and_supports_manual_rollback() {
+async fn apply_staged_succeeds_rolls_back_on_health_failure_within_60s_and_supports_manual_rollback()
+ {
     install_trusted_test_pubkeys();
 
     let (dir, state) = setup_app_state().await;
@@ -584,7 +598,8 @@ async fn apply_staged_succeeds_rolls_back_on_health_failure_within_60s_and_suppo
         bin_map.insert(release_binary_filename(arch), bytes.clone());
     }
     let (rel_url, srv_state, rel_srv) = spawn_release_server(Vec::new(), bin_map).await;
-    let rel_manifest = build_signed_manifest(&next_patch, &rel_url, TEST_PRIMARY_SEED_HEX, &payloads);
+    let rel_manifest =
+        build_signed_manifest(&next_patch, &rel_url, TEST_PRIMARY_SEED_HEX, &payloads);
     *srv_state.manifest_bytes.lock().unwrap() = serde_json::to_vec(&rel_manifest).unwrap();
 
     let staged_status = check_for_updates_with_options(
@@ -807,7 +822,10 @@ async fn auto_config_backup_rotates_7_files_0600_mirrors_volumes_and_skips_uncha
         .join(MIRROR_BACKUP_DIR_NAME)
         .join(MIRROR_BACKUP_FILE_NAME);
     assert!(mirror.is_file());
-    assert_eq!(fs::metadata(&mirror).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(&mirror).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
 
     let unchanged = run_auto_config_backup(&state, AutoBackupReason::DailyIfChanged)
         .await
@@ -841,7 +859,10 @@ async fn auto_config_backup_rotates_7_files_0600_mirrors_volumes_and_skips_uncha
     let kept = list_auto_config_backups(dir.path());
     assert_eq!(kept.len(), MAX_AUTO_BACKUPS);
     for path in &kept {
-        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     state.writer.shutdown().await;
@@ -891,7 +912,11 @@ async fn parallel_camera_shutdown_health_endpoint_and_cli_schedule_work() {
         let ev_handle = tokio::spawn(async {
             tokio::time::sleep(Duration::from_secs(60)).await;
         });
-        state.onvif_event_workers.lock().await.insert(cid, ev_handle);
+        state
+            .onvif_event_workers
+            .lock()
+            .await
+            .insert(cid, ev_handle);
     }
 
     let stop_started = Instant::now();
@@ -916,7 +941,11 @@ async fn parallel_camera_shutdown_health_endpoint_and_cli_schedule_work() {
     let show_json: Value = serde_json::from_str(&show_json_raw).unwrap();
     assert_eq!(show_json["policy"], "notify_only");
     assert_eq!(show_json["check_times_local"], json!(["01:30", "13:45"]));
-    assert!(show_json["local_timezone"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(
+        show_json["local_timezone"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
 
     let upd_status_raw = run_update_status_command(dir.path(), true).unwrap();
     let upd_status: Value = serde_json::from_str(&upd_status_raw).unwrap();
@@ -953,16 +982,22 @@ fn release_packaging_public_root_docs_ci_and_three_arch_signed_bundle() {
 
     let security = fs::read_to_string(root.join("SECURITY.md")).unwrap();
     let security_low = security.to_ascii_lowercase();
-    assert!(!security_low.contains("beta"), "SECURITY.md must not reference beta");
-    assert!(!security.contains("< 1.0.0"), "SECURITY.md must not reference < 1.0.0");
+    assert!(
+        !security_low.contains("beta"),
+        "SECURITY.md must not reference beta"
+    );
+    assert!(
+        !security.contains("< 1.0.0"),
+        "SECURITY.md must not reference < 1.0.0"
+    );
 
     let readme = fs::read_to_string(root.join("README.md")).unwrap();
     assert!(!readme.contains("ratatui"));
     assert!(!readme.contains("swatch-windows-x86_64.exe"));
-    assert!(readme.contains("1.0.1"));
+    assert!(readme.contains("1.0.2"));
 
     let changelog = fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
-    assert!(changelog.contains("## [1.0.1]"));
+    assert!(changelog.contains("## [1.0.2]"));
 
     let workflow = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
     assert!(!workflow.contains("build-windows"));
@@ -973,10 +1008,10 @@ fn release_packaging_public_root_docs_ci_and_three_arch_signed_bundle() {
     assert!(workflow.contains("release-sign"));
     assert!(workflow.contains("SWATCH_RELEASE_SIGNING_KEY_HEX"));
 
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.0.1");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.0.2");
     let pkg_json: Value =
         serde_json::from_str(&fs::read_to_string(root.join("web/package.json")).unwrap()).unwrap();
-    assert_eq!(pkg_json["version"], "1.0.1");
+    assert_eq!(pkg_json["version"], "1.0.2");
 
     let bundle = TempDir::new().unwrap();
     for arch in REQUIRED_ARCH_KEYS {
@@ -993,19 +1028,19 @@ fn release_packaging_public_root_docs_ci_and_three_arch_signed_bundle() {
         "--binaries-dir".to_string(),
         bundle.path().to_string_lossy().to_string(),
         "--version".to_string(),
-        "1.0.1".to_string(),
+        "1.0.2".to_string(),
         "--base-url".to_string(),
-        "https://github.com/lucaslong24/SWatch/releases/download/v1.0.1".to_string(),
+        "https://github.com/lucaslong24/SWatch/releases/download/v1.0.2".to_string(),
         "--changelog-vi".to_string(),
-        "SWatch 1.0.1".to_string(),
+        "SWatch 1.0.2".to_string(),
         "--changelog-en".to_string(),
-        "SWatch 1.0.1".to_string(),
+        "SWatch 1.0.2".to_string(),
         "--output-dir".to_string(),
         bundle.path().to_string_lossy().to_string(),
     ];
     let out_raw = run_release_sign_command(&args, true).unwrap();
     let out_json: Value = serde_json::from_str(&out_raw).unwrap();
-    assert_eq!(out_json["version"], "1.0.1");
+    assert_eq!(out_json["version"], "1.0.2");
     assert_eq!(out_json["assets_count"], 3);
 
     for expected in [
@@ -1124,11 +1159,14 @@ async fn updater_rehydrates_staged_pending_gate_across_restart_and_applies_when_
     )
     .unwrap();
 
-    let reloaded = swatch::modules::system::updater_service::get_update_status(&restarted_state)
-        .unwrap();
+    let reloaded =
+        swatch::modules::system::updater_service::get_update_status(&restarted_state).unwrap();
     assert_eq!(reloaded.status, "StagedPendingGate");
     assert_eq!(reloaded.deferred_count, 1);
-    assert_eq!(reloaded.latest_version.as_deref(), Some(next_patch.as_str()));
+    assert_eq!(
+        reloaded.latest_version.as_deref(),
+        Some(next_patch.as_str())
+    );
 
     let applied = retry_staged_apply_gate(&restarted_state, t0 + GATE_RETRY_INTERVAL_MS)
         .await

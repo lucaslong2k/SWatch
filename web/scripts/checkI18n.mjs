@@ -210,7 +210,7 @@ export function scanSourceForViolations(relPath, rawSource, viKeysSet) {
   return errors;
 }
 
-function runUnitAssertions() {
+export function runUnitAssertions() {
   const errors = [];
   const assert = (cond, msg) => {
     if (!cond) errors.push(`[unit] ${msg}`);
@@ -276,7 +276,7 @@ function runUnitAssertions() {
   return errors;
 }
 
-function runSelfTest() {
+export function runSelfTest() {
   const failures = [];
   const catErrs = validateCatalogs({ hello: 'Xin chào {name}' }, { hello: 'Hello {wrong}', extra: 'Lỗi tiếng Việt' });
   if (catErrs.length < 3) {
@@ -310,7 +310,7 @@ function runSelfTest() {
   console.log('checkI18n self-test PASSED (mutations accurately caught).');
 }
 
-function main() {
+export function runCheckI18nCli() {
   if (process.argv.includes('--self-test')) {
     runSelfTest();
     return;
@@ -347,4 +347,6 @@ function main() {
   );
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  runCheckI18nCli();
+}

@@ -39,7 +39,9 @@ pub fn resolve_lifecycle_data_dir(requested: &Path) -> PathBuf {
 }
 
 pub fn unmap_system_path(path: &Path) -> String {
-    let logical = match resolve_lifecycle_root().and_then(|root| path.strip_prefix(root).ok().map(Path::to_path_buf)) {
+    let logical = match resolve_lifecycle_root()
+        .and_then(|root| path.strip_prefix(root).ok().map(Path::to_path_buf))
+    {
         Some(relative) => Path::new("/").join(relative),
         None => path.to_path_buf(),
     };
@@ -68,10 +70,14 @@ impl ManifestPaths {
             binary_path: bin_dir.join("swatch"),
             prev_binary_path: bin_dir.join("swatch.prev"),
             symlink_path: bin_dir.join("sw"),
-            systemd_units: ["swatch.service", "swatch-apply.path", "swatch-apply.service"]
-                .iter()
-                .map(|name| units_dir.join(name))
-                .collect(),
+            systemd_units: [
+                "swatch.service",
+                "swatch-apply.path",
+                "swatch-apply.service",
+            ]
+            .iter()
+            .map(|name| units_dir.join(name))
+            .collect(),
             legacy_cleanup_paths: vec![map_system_path("/etc/sudoers.d/swatch-storage")],
             data_dir: data_dir.to_path_buf(),
             staged_update_dir: data_dir.join("staged"),
@@ -170,8 +176,9 @@ impl InstallManifest {
         let final_path = manifest_path_for(&self.paths.data_dir);
         let tmp_path = final_path.with_extension("json.tmp");
         if let Some(parent) = final_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| AppError::Internal(format!("Không tạo được {}: {e}", parent.display())))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                AppError::Internal(format!("Không tạo được {}: {e}", parent.display()))
+            })?;
         }
         let body = serde_json::to_vec_pretty(self)
             .map_err(|e| AppError::Internal(format!("Không tuần tự hóa bản kê: {e}")))?;
@@ -215,7 +222,9 @@ impl InstallManifest {
     ) -> Result<(), AppError> {
         let canonical = validate_volume_mount_path(&mount_path.to_string_lossy())?;
         if is_default {
-            self.storage_volumes.iter_mut().for_each(|v| v.is_default = false);
+            self.storage_volumes
+                .iter_mut()
+                .for_each(|v| v.is_default = false);
         }
         match self
             .storage_volumes
@@ -233,8 +242,8 @@ impl InstallManifest {
     }
 
     pub fn unregister_storage_volume(&mut self, mount_path: &Path) {
-        let canonical =
-            validate_volume_mount_path(&mount_path.to_string_lossy()).unwrap_or_else(|_| mount_path.to_path_buf());
+        let canonical = validate_volume_mount_path(&mount_path.to_string_lossy())
+            .unwrap_or_else(|_| mount_path.to_path_buf());
         self.storage_volumes
             .retain(|v| v.mount_path != canonical && v.mount_path != mount_path);
     }
@@ -298,7 +307,15 @@ mod tests {
     fn register_volume_rejects_system_roots() {
         let dir = tempfile::tempdir().unwrap();
         let mut manifest = InstallManifest::new("1.0.0", 8080, dir.path());
-        assert!(manifest.register_storage_volume(Path::new("/etc"), false).is_err());
-        assert!(manifest.register_storage_volume(Path::new("/"), false).is_err());
+        assert!(
+            manifest
+                .register_storage_volume(Path::new("/etc"), false)
+                .is_err()
+        );
+        assert!(
+            manifest
+                .register_storage_volume(Path::new("/"), false)
+                .is_err()
+        );
     }
 }

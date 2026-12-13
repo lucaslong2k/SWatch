@@ -199,8 +199,7 @@ fn map_logical_to_storage_type(
 }
 
 fn map_storage_to_logical_type(db_type: &str, cfg: &Value) -> String {
-    if db_type == "zalo_bot"
-        && cfg.get("zalo_mode").and_then(|v| v.as_str()) == Some("zalo_bridge")
+    if db_type == "zalo_bot" && cfg.get("zalo_mode").and_then(|v| v.as_str()) == Some("zalo_bridge")
     {
         return "zalo_bridge".to_string();
     }
@@ -255,7 +254,9 @@ fn validate_channel_config(logical_type: &str, cfg: &Value) -> Result<(), AppErr
         "zalo_bridge" => {
             let url = str_field(&["bridge_url", "webhook_url", "url"]);
             if url.is_empty() {
-                return Err(AppError::BadRequest("Zalo Bridge yêu cầu bridge_url".into()));
+                return Err(AppError::BadRequest(
+                    "Zalo Bridge yêu cầu bridge_url".into(),
+                ));
             }
             validate_outbound_service_url(&url)?;
         }
@@ -334,23 +335,21 @@ pub fn list_channels(state: &AppState) -> Result<Vec<NotificationChannelDto>, Ap
     })?;
 
     rows.into_iter()
-        .map(
-            |(id, name, db_type, enc, snap, clip, cd, en, created)| {
-                Ok(decode_channel_row(
-                    &state.master_enc_key,
-                    id,
-                    name,
-                    db_type,
-                    enc,
-                    snap,
-                    clip,
-                    cd,
-                    en,
-                    created,
-                )?
-                .into_masked_dto())
-            },
-        )
+        .map(|(id, name, db_type, enc, snap, clip, cd, en, created)| {
+            Ok(decode_channel_row(
+                &state.master_enc_key,
+                id,
+                name,
+                db_type,
+                enc,
+                snap,
+                clip,
+                cd,
+                en,
+                created,
+            )?
+            .into_masked_dto())
+        })
         .collect()
 }
 
@@ -582,7 +581,9 @@ fn validate_mode_list(raw: Option<Vec<String>>) -> Result<Vec<String>, AppError>
     for item in list {
         let m = item.trim().to_ascii_lowercase();
         if !ALLOWED_MODES.contains(&m.as_str()) {
-            return Err(AppError::BadRequest(format!("Chế độ '{item}' không hợp lệ")));
+            return Err(AppError::BadRequest(format!(
+                "Chế độ '{item}' không hợp lệ"
+            )));
         }
         if !out.contains(&m) {
             out.push(m);
@@ -597,9 +598,7 @@ fn validate_mode_list(raw: Option<Vec<String>>) -> Result<Vec<String>, AppError>
 }
 
 fn validate_trigger_list(raw: Option<Vec<String>>) -> Result<Vec<String>, AppError> {
-    let list = raw.unwrap_or_else(|| {
-        vec!["motion".into(), "onvif".into(), "ai_object".into()]
-    });
+    let list = raw.unwrap_or_else(|| vec!["motion".into(), "onvif".into(), "ai_object".into()]);
     let mut out = Vec::new();
     for item in list {
         let t = item.trim().to_ascii_lowercase();
@@ -916,14 +915,13 @@ fn schedule_allows_timestamp(schedule: &Value, ts_ms: i64) -> bool {
 
 /// Evaluates alert rules against an event context, honoring `Home/Away/Night`, `Snooze`,
 /// camera/zone filters, trigger types, target AI labels, minimum confidence, and urgent infrastructure bypass.
-pub fn evaluate_matching_rules(rules: &[AlertRuleDto], ctx: &AlertEvalContext) -> Vec<AlertRuleDto> {
+pub fn evaluate_matching_rules(
+    rules: &[AlertRuleDto],
+    ctx: &AlertEvalContext,
+) -> Vec<AlertRuleDto> {
     let is_urgent_infra = matches!(
         ctx.event_type.as_str(),
-        "ac_power_lost"
-            | "battery_critical"
-            | "storage_floor"
-            | "smart_warning"
-            | "system_update"
+        "ac_power_lost" | "battery_critical" | "storage_floor" | "smart_warning" | "system_update"
     );
 
     if ctx.is_snoozed && !is_urgent_infra {

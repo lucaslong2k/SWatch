@@ -10,8 +10,10 @@ import {
 } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
 import { pluginsList, pushToast, refreshPlugins, t } from '../state/appStore.js';
-import { PluginModal } from '../components/PluginModal.jsx';
+import { LazyView } from '../components/LazyView.jsx';
 import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
+
+const loadPluginModal = () => import('../components/PluginModal.jsx');
 
 const STATUS_BADGE = {
   online: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
@@ -31,6 +33,7 @@ const PLUGIN_TYPE_KEY = {
 
 export function PluginsPage() {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [modalPlugin, setModalPlugin] = useState(null); // null | 'new' | obj
   const [testingId, setTestingId] = useState(null);
   const [confirmDeletePlugin, setConfirmDeletePlugin] = useState(null);
@@ -38,8 +41,15 @@ export function PluginsPage() {
 
   const loadPlugins = async () => {
     setLoading(true);
-    await refreshPlugins();
-    setLoading(false);
+    setLoadError('');
+    try {
+      await refreshPlugins({ throwOnError: true });
+    } catch (err) {
+      setLoadError(err.message);
+      pushToast(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -140,11 +150,35 @@ export function PluginsPage() {
         </div>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadPlugins}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t.value('retryBtn')}
+          </button>
+        </div>
+      )}
+
       {loading && items.length === 0 ? (
         <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
       ) : items.length === 0 ? (
-        <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
-          {t.value('noPluginsYet')}
+        <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center space-y-3">
+          <div class="text-sm text-slate-500 dark:text-slate-400">{t.value('noPluginsYet')}</div>
+          <button
+            type="button"
+            onClick={() => setModalPlugin('new')}
+            class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+          >
+            <Plus class="w-4 h-4" />
+            <span>{t.value('addPluginBtn')}</span>
+          </button>
         </div>
       ) : (
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -258,12 +292,17 @@ export function PluginsPage() {
       )}
 
       {modalPlugin && (
-        <PluginModal
-          plugin={modalPlugin === 'new' ? null : modalPlugin}
-          onClose={() => setModalPlugin(null)}
-          onSaved={async () => {
-            setModalPlugin(null);
-            await refreshPlugins();
+        <LazyView
+          loader={loadPluginModal}
+          exportName="PluginModal"
+          fallback={null}
+          componentProps={{
+            plugin: modalPlugin === 'new' ? null : modalPlugin,
+            onClose: () => setModalPlugin(null),
+            onSaved: async () => {
+              setModalPlugin(null);
+              await refreshPlugins();
+            },
           }}
         />
       )}

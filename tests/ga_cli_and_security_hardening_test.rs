@@ -1332,8 +1332,9 @@ async fn build_ga_security_app() -> (TempDir, swatch::app_state::AppState, axum:
         hw,
     )
     .unwrap();
-    let jwt = swatch::utils::crypto_helper::create_jwt(&state.jwt_secret, 1, "admin", "admin", 3600)
-        .unwrap();
+    let jwt =
+        swatch::utils::crypto_helper::create_jwt(&state.jwt_secret, 1, "admin", "admin", 3600)
+            .unwrap();
     let app = swatch::build_router(state.clone());
     (dir, state, app, jwt)
 }
@@ -1381,7 +1382,8 @@ async fn insert_ga_camera(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scoped_expired_and_capped() {
+async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scoped_expired_and_capped()
+ {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
@@ -1403,7 +1405,9 @@ async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scope
                 .uri("/api/v1/api-keys")
                 .header("authorization", format!("Bearer {admin_jwt}"))
                 .header("content-type", "application/json")
-                .body(Body::from(json!({ "name": "ga-client", "role": "admin" }).to_string()))
+                .body(Body::from(
+                    json!({ "name": "ga-client", "role": "admin" }).to_string(),
+                ))
                 .unwrap(),
         )
         .await
@@ -1412,7 +1416,10 @@ async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scope
     let api_key_body: Value =
         serde_json::from_slice(&api_key_resp.into_body().collect().await.unwrap().to_bytes())
             .unwrap();
-    let raw_api_key = api_key_body["data"]["raw_token"].as_str().unwrap().to_string();
+    let raw_api_key = api_key_body["data"]["raw_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     for uri in [
         format!("/api/v1/streams/{cam1}/snapshot.jpg?token={admin_jwt}"),
@@ -1444,7 +1451,11 @@ async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scope
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "header {hdr_name} must remain valid");
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "header {hdr_name} must remain valid"
+        );
     }
 
     let issue_resp = app
@@ -1475,7 +1486,9 @@ async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scope
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/streams/{cam1}/snapshot.jpg?ticket={ticket}"))
+                .uri(format!(
+                    "/api/v1/streams/{cam1}/snapshot.jpg?ticket={ticket}"
+                ))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1487,7 +1500,9 @@ async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scope
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/streams/{cam1}/snapshot.jpg?ticket={ticket}"))
+                .uri(format!(
+                    "/api/v1/streams/{cam1}/snapshot.jpg?ticket={ticket}"
+                ))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1519,7 +1534,9 @@ async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scope
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/streams/{cam2}/snapshot.jpg?ticket={scoped_ticket}"))
+                .uri(format!(
+                    "/api/v1/streams/{cam2}/snapshot.jpg?ticket={scoped_ticket}"
+                ))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1553,8 +1570,12 @@ async fn query_token_and_api_key_rejected_401_and_stream_ticket_single_use_scope
         .unwrap();
     assert_eq!(exp_at, base_ms + STREAM_TICKET_TTL_MS);
     assert!(
-        svc.consume_ticket_at(&exp_ticket, "/api/v1/streams/1/mse", base_ms + STREAM_TICKET_TTL_MS + 1)
-            .is_none()
+        svc.consume_ticket_at(
+            &exp_ticket,
+            "/api/v1/streams/1/mse",
+            base_ms + STREAM_TICKET_TTL_MS + 1
+        )
+        .is_none()
     );
 
     let cap_svc = StreamTicketService::new();
@@ -1830,7 +1851,12 @@ async fn stall_tracker_detects_silent_stall_restarts_with_cooldown_and_syncs_doc
         .find(|c| c["id"] == "recording_stall")
         .unwrap();
     assert_eq!(stall_check["status"], "FAIL");
-    assert!(stall_check["message"].as_str().unwrap().contains("Sân Trước"));
+    assert!(
+        stall_check["message"]
+            .as_str()
+            .unwrap()
+            .contains("Sân Trước")
+    );
 
     let (hub_cooldown, _tx2) = MediaHub::start_synthetic(cam_id, codec.clone(), Vec::new());
     hub_cooldown.set_recording_health_for_test(
@@ -1842,9 +1868,7 @@ async fn stall_tracker_detects_silent_stall_restarts_with_cooldown_and_syncs_doc
         old.stop().await;
     }
 
-    let out_cooldown = tracker
-        .evaluate_and_recover_at(&state, t0 + 60_000)
-        .await;
+    let out_cooldown = tracker.evaluate_and_recover_at(&state, t0 + 60_000).await;
     assert_eq!(out_cooldown.stalled_cameras.len(), 1);
     assert!(
         out_cooldown.restarted_camera_ids.is_empty(),
@@ -1881,10 +1905,10 @@ async fn stall_tracker_detects_silent_stall_restarts_with_cooldown_and_syncs_doc
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn luma_motion_detector_isolates_slow_camera_timeout_and_prunes_stale_trackers() {
-    use std::collections::HashMap;
-    use std::time::Instant;
     use bytes::Bytes;
     use jpeg_encoder::{ColorType, Encoder};
+    use std::collections::HashMap;
+    use std::time::Instant;
     use swatch::modules::ingest::luma_motion_detector::{
         LumaGridTracker, run_luma_cycle_with_fetcher,
     };
@@ -2015,11 +2039,23 @@ fn doctor_arch_check_supports_arm_and_fails_unsupported_in_preflight() {
     use swatch::cli::cli_doctor::CheckStatus;
     use swatch::cli::cli_doctor_checks::evaluate_arch_check;
 
-    assert_eq!(evaluate_arch_check("x86_64", true).status, CheckStatus::Pass);
-    assert_eq!(evaluate_arch_check("aarch64", true).status, CheckStatus::Pass);
+    assert_eq!(
+        evaluate_arch_check("x86_64", true).status,
+        CheckStatus::Pass
+    );
+    assert_eq!(
+        evaluate_arch_check("aarch64", true).status,
+        CheckStatus::Pass
+    );
     assert_eq!(evaluate_arch_check("arm", true).status, CheckStatus::Pass);
-    assert_eq!(evaluate_arch_check("riscv64", true).status, CheckStatus::Fail);
-    assert_eq!(evaluate_arch_check("riscv64", false).status, CheckStatus::Warn);
+    assert_eq!(
+        evaluate_arch_check("riscv64", true).status,
+        CheckStatus::Fail
+    );
+    assert_eq!(
+        evaluate_arch_check("riscv64", false).status,
+        CheckStatus::Warn
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2041,7 +2077,10 @@ async fn auth_guard_rejects_query_token_and_api_key_even_with_valid_cookie_or_be
         )
         .await
         .unwrap();
-    assert_eq!(with_bearer_and_query_token.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        with_bearer_and_query_token.status(),
+        StatusCode::UNAUTHORIZED
+    );
 
     let with_cookie_and_query_key = app
         .clone()
@@ -2160,7 +2199,10 @@ async fn cli_mutating_commands_route_through_running_daemon_even_when_must_chang
         .await;
     });
 
-    let cfg_out = run_cli(dir.path(), &["config", "set", "prerecord_secs", "11", "--json"]);
+    let cfg_out = run_cli(
+        dir.path(),
+        &["config", "set", "prerecord_secs", "11", "--json"],
+    );
     assert_code(&cfg_out, EXIT_OK);
     assert_eq!(json_of(&cfg_out)["value"], "11");
 

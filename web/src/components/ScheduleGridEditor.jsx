@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { X, Plus, Trash2 } from 'lucide-preact';
 import { t } from '../state/appStore.js';
 import { isValidHhmmRange } from '../utils/validators.js';
@@ -16,6 +16,14 @@ export function ScheduleGridEditor({ camera, onSave, onClose }) {
   const [recordMode, setRecordMode] = useState(camera.record_mode || 'always');
   const [sched, setSched] = useState(initial);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const addSlot = (day) => {
     const existing = sched[day] || [];
@@ -53,13 +61,27 @@ export function ScheduleGridEditor({ camera, onSave, onClose }) {
   };
 
   return (
-    <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div class="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden">
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      onClick={() => onClose?.()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="schedule-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        class="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden"
+      >
         <div class="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <h3 class="font-bold text-base text-slate-900 dark:text-white truncate">
+          <h3 id="schedule-modal-title" class="font-bold text-base text-slate-900 dark:text-white truncate">
             {t.value('scheduleTitle')} — {camera.name}
           </h3>
-          <button type="button" onClick={onClose} class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.value('close')}
+            class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+          >
             <X class="w-4 h-4" />
           </button>
         </div>
@@ -112,7 +134,8 @@ export function ScheduleGridEditor({ camera, onSave, onClose }) {
                         <button
                           type="button"
                           onClick={() => removeSlot(day, idx)}
-                          class="p-1 text-rose-500 hover:bg-rose-500/10 rounded"
+                          aria-label={t.value('deleteBtn')}
+                          class="p-1 text-rose-500 hover:bg-rose-500/10 rounded cursor-pointer"
                         >
                           <Trash2 class="w-3.5 h-3.5" />
                         </button>
@@ -132,7 +155,11 @@ export function ScheduleGridEditor({ camera, onSave, onClose }) {
             })}
           </div>
 
-          {error && <div class="text-xs text-rose-500 font-medium">{error}</div>}
+          {error && (
+            <div role="alert" class="text-xs text-rose-500 font-medium">
+              {error}
+            </div>
+          )}
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 shrink-0">

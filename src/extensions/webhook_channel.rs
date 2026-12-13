@@ -147,9 +147,7 @@ impl WebhookChannel {
         alert: &DispatchAlertPayload,
         jpeg_bytes: Option<&[u8]>,
     ) -> Result<(), AppError> {
-        let snap_b64 = jpeg_bytes
-            .filter(|b| !b.is_empty())
-            .map(|b| B64.encode(b));
+        let snap_b64 = jpeg_bytes.filter(|b| !b.is_empty()).map(|b| B64.encode(b));
         let payload_bytes = json!({
             "event": "swatch.alert",
             "camera_id": alert.camera_id,

@@ -37,6 +37,7 @@ export function WhepVideoPlayer({
 
     let cancelled = false;
     let sessionLocation = null;
+    const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const pc = new window.RTCPeerConnection({ iceServers: [] });
     setConnected(false);
 
@@ -82,17 +83,23 @@ export function WhepVideoPlayer({
             headers: { 'Content-Type': 'application/sdp' },
             credentials: 'include',
             body: offer.sdp || '',
+            signal: abortCtrl?.signal,
           },
         );
         if (!resp.ok) {
           throw new Error(`WHEP HTTP ${resp.status}`);
         }
-        sessionLocation = resp.headers.get('location');
-        const detectedMode = resp.headers.get('X-SWatch-WHEP-Mode') || 'go2rtc';
-        if (!cancelled) {
-          setWhepMode(detectedMode);
-          onModeDetected?.(camera.id, detectedMode);
+        const loc = resp.headers.get('location');
+        if (cancelled) {
+          if (loc) {
+            fetch(loc, { method: 'DELETE', credentials: 'include' }).catch(() => {});
+          }
+          return;
         }
+        sessionLocation = loc;
+        const detectedMode = resp.headers.get('X-SWatch-WHEP-Mode') || 'go2rtc';
+        setWhepMode(detectedMode);
+        onModeDetected?.(camera.id, detectedMode);
         const answerSdp = await resp.text();
         if (!cancelled) {
           await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
@@ -107,6 +114,11 @@ export function WhepVideoPlayer({
     return () => {
       cancelled = true;
       clearTimeout(fallbackTimer);
+      try {
+        abortCtrl?.abort();
+      } catch {}
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
       try {
         pc.close();
       } catch {}
@@ -169,6 +181,8 @@ export function WhepVideoPlayer({
               type="button"
               onClick={onToggleMute}
               title={muted ? t('unmuteAudio') : t('muteAudio')}
+              aria-label={muted ? t('unmuteAudio') : t('muteAudio')}
+              aria-pressed={!muted}
               class={`px-2 py-1 rounded font-medium transition cursor-pointer ${
                 muted ? 'bg-white/15 hover:bg-white/25' : 'bg-emerald-600 hover:bg-emerald-500'
               }`}
@@ -182,6 +196,7 @@ export function WhepVideoPlayer({
               downloadCameraSnapshot(camera.id, videoRef.current, t('snapshotUnavailableHint'))
             }
             title={t('snapshotBtn')}
+            aria-label={t('snapshotBtn')}
             class="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-medium transition cursor-pointer"
           >
             📷
@@ -191,6 +206,7 @@ export function WhepVideoPlayer({
               type="button"
               onClick={() => onOpenPtz(camera)}
               title={t('ptzBtn')}
+              aria-label={t('ptzBtn')}
               class="px-2 py-1 rounded bg-white/15 hover:bg-brand-500 font-semibold transition cursor-pointer"
             >
               PTZ
@@ -201,6 +217,7 @@ export function WhepVideoPlayer({
               type="button"
               onClick={() => onExpand(camera.id)}
               title={t('fullscreenBtn')}
+              aria-label={t('fullscreenBtn')}
               class="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-medium transition cursor-pointer"
             >
               ⛶

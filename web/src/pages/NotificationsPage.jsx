@@ -15,14 +15,17 @@ import {
   localizeChannelType,
   localizeEventType,
 } from '../utils/statusLocalizer.js';
-import { ChannelModal } from '../components/ChannelModal.jsx';
-import { AlertRuleModal } from '../components/AlertRuleModal.jsx';
+import { LazyView } from '../components/LazyView.jsx';
 import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
+
+const loadChannelModal = () => import('../components/ChannelModal.jsx');
+const loadAlertRuleModal = () => import('../components/AlertRuleModal.jsx');
 
 export function NotificationsPage() {
   const [activeTab, setActiveTab] = useState('channels'); // 'channels' | 'rules'
   const [cameras, setCameras] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [testingId, setTestingId] = useState(null);
   const [modalChannel, setModalChannel] = useState(null); // null | 'new' | obj
   const [modalRule, setModalRule] = useState(null); // null | 'new' | obj
@@ -32,14 +35,20 @@ export function NotificationsPage() {
 
   const loadAll = async () => {
     setLoading(true);
-    await Promise.all([
-      refreshNotificationChannels(),
-      refreshAlertRules(),
-      apiRequest('/api/v1/cameras')
-        .then((res) => setCameras(res?.items || res || []))
-        .catch(() => setCameras([])),
-    ]);
-    setLoading(false);
+    setLoadError('');
+    try {
+      const [, , cams] = await Promise.all([
+        refreshNotificationChannels({ throwOnError: true }),
+        refreshAlertRules({ throwOnError: true }),
+        apiRequest('/api/v1/cameras').catch(() => null),
+      ]);
+      if (cams) setCameras(cams?.items || cams || []);
+    } catch (err) {
+      setLoadError(err.message);
+      pushToast(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -169,12 +178,36 @@ export function NotificationsPage() {
         </button>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadAll}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t.value('retryBtn')}
+          </button>
+        </div>
+      )}
+
       {loading && channels.length === 0 && rules.length === 0 ? (
         <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
       ) : activeTab === 'channels' ? (
         channels.length === 0 ? (
-          <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
-            {t.value('noChannelsYet')}
+          <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center space-y-3">
+            <div class="text-sm text-slate-500 dark:text-slate-400">{t.value('noChannelsYet')}</div>
+            <button
+              type="button"
+              onClick={() => setModalChannel('new')}
+              class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              <Plus class="w-4 h-4" />
+              <span>{t.value('addChannelBtn')}</span>
+            </button>
           </div>
         ) : (
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -242,8 +275,16 @@ export function NotificationsPage() {
           </div>
         )
       ) : rules.length === 0 ? (
-        <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
-          {t.value('noRulesYet')}
+        <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center space-y-3">
+          <div class="text-sm text-slate-500 dark:text-slate-400">{t.value('noRulesYet')}</div>
+          <button
+            type="button"
+            onClick={() => setModalRule('new')}
+            class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+          >
+            <Plus class="w-4 h-4" />
+            <span>{t.value('addRuleBtn')}</span>
+          </button>
         </div>
       ) : (
         <div class="space-y-3">
@@ -322,25 +363,35 @@ export function NotificationsPage() {
       )}
 
       {modalChannel && (
-        <ChannelModal
-          channel={modalChannel === 'new' ? null : modalChannel}
-          onClose={() => setModalChannel(null)}
-          onSaved={async () => {
-            setModalChannel(null);
-            await refreshNotificationChannels();
+        <LazyView
+          loader={loadChannelModal}
+          exportName="ChannelModal"
+          fallback={null}
+          componentProps={{
+            channel: modalChannel === 'new' ? null : modalChannel,
+            onClose: () => setModalChannel(null),
+            onSaved: async () => {
+              setModalChannel(null);
+              await refreshNotificationChannels();
+            },
           }}
         />
       )}
 
       {modalRule && (
-        <AlertRuleModal
-          rule={modalRule === 'new' ? null : modalRule}
-          cameras={cameras}
-          channels={channels}
-          onClose={() => setModalRule(null)}
-          onSaved={async () => {
-            setModalRule(null);
-            await refreshAlertRules();
+        <LazyView
+          loader={loadAlertRuleModal}
+          exportName="AlertRuleModal"
+          fallback={null}
+          componentProps={{
+            rule: modalRule === 'new' ? null : modalRule,
+            cameras,
+            channels,
+            onClose: () => setModalRule(null),
+            onSaved: async () => {
+              setModalRule(null);
+              await refreshAlertRules();
+            },
           }}
         />
       )}

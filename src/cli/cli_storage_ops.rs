@@ -343,9 +343,7 @@ pub async fn add_storage_structured(
 
     let now_ms = unix_now_ms();
     let vol_uuid = Uuid::new_v4().to_string();
-    if let Err(e) =
-        ensure_volume_writable(&canonical_path, &vol_uuid, &boot.db_uuid, now_ms)
-    {
+    if let Err(e) = ensure_volume_writable(&canonical_path, &vol_uuid, &boot.db_uuid, now_ms) {
         writer.shutdown().await;
         return Err(e);
     }

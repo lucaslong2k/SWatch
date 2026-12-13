@@ -140,7 +140,10 @@ impl FromRequestParts<AppState> for AuthUser {
             .headers
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.strip_prefix("Bearer ").or_else(|| s.strip_prefix("bearer ")))
+            .and_then(|s| {
+                s.strip_prefix("Bearer ")
+                    .or_else(|| s.strip_prefix("bearer "))
+            })
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
@@ -167,8 +170,8 @@ impl FromRequestParts<AppState> for AuthUser {
                 return Err(AppError::Unauthorized("Tài khoản đã bị vô hiệu hóa".into()));
             }
 
-            let local_cli_bypass = claims.local_cli
-                && matches!(client_ctx.client_ip.as_str(), "127.0.0.1" | "::1");
+            let local_cli_bypass =
+                claims.local_cli && matches!(client_ctx.client_ip.as_str(), "127.0.0.1" | "::1");
             if must_change_password != 0
                 && !local_cli_bypass
                 && !is_password_change_exempt(&full_path)
@@ -223,15 +226,16 @@ fn authenticate_stream_ticket(
             )
         })?;
 
-    let (is_active, must_change_password): (i64, i64) = state.pool.read(|conn| {
-        conn.query_row(
-            "SELECT is_active, must_change_password FROM users WHERE id = ?1",
-            params![entry.user_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .ok_or_else(|| AppError::Unauthorized("Tài khoản không tồn tại".into()))
-    })?;
+    let (live_role, is_active, must_change_password): (String, i64, i64) =
+        state.pool.read(|conn| {
+            conn.query_row(
+                "SELECT role, is_active, must_change_password FROM users WHERE id = ?1",
+                params![entry.user_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::Unauthorized("Tài khoản không tồn tại".into()))
+        })?;
 
     if is_active == 0 {
         return Err(AppError::Unauthorized("Tài khoản đã bị vô hiệu hóa".into()));
@@ -241,6 +245,32 @@ fn authenticate_stream_ticket(
             "Bạn phải đổi mật khẩu lần đầu trước khi sử dụng hệ thống".into(),
         ));
     }
+    let effective_role = if let Some(key_id) = entry.api_key_id {
+        let now_ms = unix_now_ms();
+        let key_row: Option<(String, Option<i64>, String)> = state.pool.read(|conn| {
+            conn.query_row(
+                "SELECT k.role, k.expires_at, u.role \
+                 FROM api_keys k JOIN users u ON u.id = k.user_id \
+                 WHERE k.id = ?1 AND u.is_active = 1",
+                params![key_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(AppError::from)
+        })?;
+        let Some((k_role, expires_at, u_role)) = key_row else {
+            return Err(AppError::Unauthorized("API Key đã bị thu hồi".into()));
+        };
+        if let Some(exp) = expires_at
+            && exp > 0
+            && now_ms > exp
+        {
+            return Err(AppError::Unauthorized("API Key đã hết hạn".into()));
+        }
+        cap_api_key_role(&k_role, &u_role)
+    } else {
+        cap_api_key_role(&entry.role, &live_role)
+    };
 
     let (subject_type, subject_id) = match entry.api_key_id {
         Some(key_id) => (SubjectType::ApiKey, key_id),
@@ -252,9 +282,37 @@ fn authenticate_stream_ticket(
         subject_id,
         user_id: entry.user_id,
         username: entry.username,
-        role: entry.role,
+        role: effective_role,
         client_ip,
     })
+}
+
+fn role_rank(role: &str) -> u8 {
+    match role {
+        "admin" => 3,
+        "operator" => 2,
+        "viewer" => 1,
+        "api_client" => 0,
+        _ => 0,
+    }
+}
+
+pub fn cap_api_key_role(key_role: &str, owner_role: &str) -> String {
+    if role_rank(key_role) <= role_rank(owner_role) {
+        key_role.to_string()
+    } else {
+        owner_role.to_string()
+    }
+}
+
+struct ApiKeyLookupRow {
+    key_id: i64,
+    user_id: i64,
+    username: String,
+    key_role: String,
+    expires_at: Option<i64>,
+    is_active: i64,
+    owner_role: String,
 }
 
 fn authenticate_api_key(
@@ -264,30 +322,43 @@ fn authenticate_api_key(
 ) -> Result<AuthUser, AppError> {
     let key_hash = sha256_hex(raw_key.as_bytes());
     let now_ms = unix_now_ms();
-    let row: Option<(i64, i64, String, String, Option<i64>, i64)> = state.pool.read(|conn| {
+    let row: Option<ApiKeyLookupRow> = state.pool.read(|conn| {
         conn.query_row(
-            "SELECT k.id, k.user_id, u.username, k.role, k.expires_at, u.is_active \
+            "SELECT k.id, k.user_id, u.username, k.role, k.expires_at, u.is_active, u.role \
              FROM api_keys k JOIN users u ON u.id = k.user_id \
              WHERE k.key_hash = ?1",
             params![key_hash],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| {
+                Ok(ApiKeyLookupRow {
+                    key_id: r.get(0)?,
+                    user_id: r.get(1)?,
+                    username: r.get(2)?,
+                    key_role: r.get(3)?,
+                    expires_at: r.get(4)?,
+                    is_active: r.get(5)?,
+                    owner_role: r.get(6)?,
+                })
+            },
         )
         .optional()
         .map_err(AppError::from)
     })?;
 
-    let (key_id, user_id, username, role, expires_at, is_active) =
-        row.ok_or_else(|| AppError::Unauthorized("API Key không hợp lệ".into()))?;
+    let lookup = row.ok_or_else(|| AppError::Unauthorized("API Key không hợp lệ".into()))?;
 
-    if is_active == 0 {
-        return Err(AppError::Unauthorized("Chủ sở hữu API Key đã bị khóa".into()));
+    if lookup.is_active == 0 {
+        return Err(AppError::Unauthorized(
+            "Chủ sở hữu API Key đã bị khóa".into(),
+        ));
     }
-    if let Some(exp) = expires_at
+    if let Some(exp) = lookup.expires_at
         && exp > 0
         && now_ms > exp
     {
         return Err(AppError::Unauthorized("API Key đã hết hạn".into()));
     }
+    let effective_role = cap_api_key_role(&lookup.key_role, &lookup.owner_role);
+    let key_id = lookup.key_id;
 
     state.writer.enqueue_batch(move |conn| {
         conn.execute(
@@ -300,9 +371,32 @@ fn authenticate_api_key(
     Ok(AuthUser {
         subject_type: SubjectType::ApiKey,
         subject_id: key_id,
-        user_id,
-        username,
-        role,
+        user_id: lookup.user_id,
+        username: lookup.username,
+        role: effective_role,
         client_ip,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_key_role_cannot_exceed_owner_role() {
+        assert_eq!(cap_api_key_role("admin", "admin"), "admin");
+        assert_eq!(cap_api_key_role("admin", "viewer"), "viewer");
+        assert_eq!(cap_api_key_role("operator", "viewer"), "viewer");
+        assert_eq!(cap_api_key_role("api_client", "admin"), "api_client");
+    }
+
+    #[test]
+    fn ticket_paths_and_password_exempt_paths_are_strict() {
+        assert!(is_ticket_allowed_path("/api/v1/streams/1/mse"));
+        assert!(is_ticket_allowed_path("/api/v1/ws/events"));
+        assert!(is_ticket_allowed_path("/api/v1/events/5/thumbnail.jpg"));
+        assert!(!is_ticket_allowed_path("/api/v1/users"));
+        assert!(is_password_change_exempt("/api/v1/auth/change-password"));
+        assert!(!is_password_change_exempt("/api/v1/cameras"));
+    }
 }

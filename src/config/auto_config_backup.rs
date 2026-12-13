@@ -144,7 +144,8 @@ fn mirror_backup_to_volumes(state: &AppState, body: &[u8]) -> Vec<PathBuf> {
     let mount_paths: Vec<String> = state
         .pool
         .read(|conn| {
-            let mut stmt = conn.prepare("SELECT mount_path FROM storage_volumes ORDER BY id ASC")?;
+            let mut stmt =
+                conn.prepare("SELECT mount_path FROM storage_volumes ORDER BY id ASC")?;
             let rows = stmt
                 .query_map([], |r| r.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;

@@ -219,10 +219,7 @@ async fn timeline_splice_mse_strip_export_and_share_link_lifecycle() {
         .await
         .unwrap();
     assert_eq!(play_resp.status(), StatusCode::OK);
-    assert_eq!(
-        play_resp.headers().get("accept-ranges").unwrap(),
-        "bytes"
-    );
+    assert_eq!(play_resp.headers().get("accept-ranges").unwrap(), "bytes");
     assert_eq!(
         play_resp.headers().get("X-SWatch-Audio-Codec").unwrap(),
         "flac"
@@ -329,7 +326,11 @@ async fn timeline_splice_mse_strip_export_and_share_link_lifecycle() {
     let strip_bytes = axum::body::to_bytes(strip_resp.into_body(), 2 * 1024 * 1024)
         .await
         .unwrap();
-    assert!(!strip_bytes.windows(4).any(|w| w == b"soun" || w == b"alaw" || w == b"fLaC"));
+    assert!(
+        !strip_bytes
+            .windows(4)
+            .any(|w| w == b"soun" || w == b"alaw" || w == b"fLaC")
+    );
 
     let exp_resp = app
         .clone()
@@ -382,11 +383,15 @@ async fn timeline_splice_mse_strip_export_and_share_link_lifecycle() {
     assert_eq!(&top_boxes[..3], &["ftyp", "moov", "sidx"]);
     assert_eq!(top_boxes.last().map(String::as_str), Some("mfra"));
 
-    let exp_seek = swatch::modules::storage::micro_fmp4_writer::inspect_fmp4_seek_metadata(&exp_bytes)
-        .expect("export.mp4 must contain full mvhd/mehd/mfra seek metadata");
+    let exp_seek =
+        swatch::modules::storage::micro_fmp4_writer::inspect_fmp4_seek_metadata(&exp_bytes)
+            .expect("export.mp4 must contain full mvhd/mehd/mfra seek metadata");
     assert!(exp_seek.mvhd_duration > 0);
     assert!(exp_seek.mehd_fragment_duration > 0);
-    assert_eq!(u64::from(exp_seek.mvhd_duration), exp_seek.mehd_fragment_duration);
+    assert_eq!(
+        u64::from(exp_seek.mvhd_duration),
+        exp_seek.mehd_fragment_duration
+    );
     assert!(exp_seek.mfra_box_size > 0);
     assert_eq!(exp_seek.mfro_parent_size, exp_seek.mfra_box_size);
     assert!(!exp_seek.tfra_video_entries.is_empty());
@@ -461,9 +466,7 @@ async fn timeline_splice_mse_strip_export_and_share_link_lifecycle() {
                 .method("POST")
                 .uri(format!("/api/v1/public/share/{share_token}/unlock"))
                 .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({"password": "ClipSecret!99"}).to_string(),
-                ))
+                .body(Body::from(json!({"password": "ClipSecret!99"}).to_string()))
                 .unwrap(),
         )
         .await
@@ -492,7 +495,10 @@ async fn timeline_splice_mse_strip_export_and_share_link_lifecycle() {
         .await
         .unwrap();
     assert_eq!(ok_vid.status(), StatusCode::OK);
-    assert_eq!(ok_vid.headers().get("X-SWatch-Audio-Codec").unwrap(), "flac");
+    assert_eq!(
+        ok_vid.headers().get("X-SWatch-Audio-Codec").unwrap(),
+        "flac"
+    );
     let share_bytes = axum::body::to_bytes(ok_vid.into_body(), 2 * 1024 * 1024)
         .await
         .unwrap();
@@ -935,7 +941,10 @@ async fn splicer_handles_live_seg_186_discontinuity_and_29s_gop_in_playback_and_
         .await
         .unwrap();
     assert_eq!(play_resp.status(), StatusCode::OK);
-    assert_eq!(play_resp.headers().get("X-SWatch-Audio-Codec").unwrap(), "flac");
+    assert_eq!(
+        play_resp.headers().get("X-SWatch-Audio-Codec").unwrap(),
+        "flac"
+    );
     let play_bytes = axum::body::to_bytes(play_resp.into_body(), 8 * 1024 * 1024)
         .await
         .unwrap();
@@ -965,7 +974,10 @@ async fn splicer_handles_live_seg_186_discontinuity_and_29s_gop_in_playback_and_
         .await
         .unwrap();
     assert_eq!(exp_resp.status(), StatusCode::OK);
-    assert_eq!(exp_resp.headers().get("X-SWatch-Audio-Codec").unwrap(), "pcma");
+    assert_eq!(
+        exp_resp.headers().get("X-SWatch-Audio-Codec").unwrap(),
+        "pcma"
+    );
     let exp_bytes = axum::body::to_bytes(exp_resp.into_body(), 8 * 1024 * 1024)
         .await
         .unwrap();
@@ -1253,7 +1265,7 @@ async fn splice_stops_cleanly_at_stsd_change_and_sets_actual_end_ms() {
         .exec_immediate(move |conn| {
             conn.execute(
                 "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, enabled, created_at) \
-                 VALUES(?1, 'Boundary Cam', '10.12.25.1', 'rtsp://10.12.25.1/stream1', ?2, 0, 1000)",
+                 VALUES(?1, 'Boundary Cam', '10.20.30.1', 'rtsp://10.20.30.1/stream1', ?2, 0, 1000)",
                 params![cam_uuid, vol_id],
             )?;
             Ok(conn.last_insert_rowid())
@@ -1436,7 +1448,10 @@ async fn splice_stops_cleanly_at_stsd_change_and_sets_actual_end_ms() {
         .await
         .unwrap();
     assert_eq!(play_resp.status(), StatusCode::OK);
-    assert_eq!(play_resp.headers().get("X-SWatch-Audio-Codec").unwrap(), "flac");
+    assert_eq!(
+        play_resp.headers().get("X-SWatch-Audio-Codec").unwrap(),
+        "flac"
+    );
     let actual_end_ms: i64 = play_resp
         .headers()
         .get("X-SWatch-Actual-End-Ms")
@@ -1536,7 +1551,7 @@ async fn timeline_filters_missing_disk_files_and_falls_back_to_alternate_stream(
         .exec_immediate(move |conn| {
             conn.execute(
                 "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, enabled, created_at) \
-                 VALUES(?1, 'Fallback Cam', '10.12.25.2', 'rtsp://10.12.25.2/onvif1', ?2, 0, 1000)",
+                 VALUES(?1, 'Fallback Cam', '10.20.30.2', 'rtsp://10.20.30.2/onvif1', ?2, 0, 1000)",
                 params![cam_uuid, vol_id],
             )?;
             Ok(conn.last_insert_rowid())

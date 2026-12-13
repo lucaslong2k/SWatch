@@ -77,7 +77,12 @@ async fn send_json(
     (status, parsed)
 }
 
-fn insert_test_camera(state: &AppState, name: &str, has_two_way_audio: bool, ingest_engine: &str) -> i64 {
+fn insert_test_camera(
+    state: &AppState,
+    name: &str,
+    has_two_way_audio: bool,
+    ingest_engine: &str,
+) -> i64 {
     let now_ms = unix_now_ms();
     let conn = state.pool.open_writer_conn().unwrap();
     conn.execute(
@@ -180,7 +185,10 @@ a=mid:1\r\n";
 
     let mock_answer = "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\ns=go2rtc\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n";
     let mock_go2rtc = Router::new()
-        .route("/api/streams", axum::routing::put(|| async { (StatusCode::OK, "{}") }))
+        .route(
+            "/api/streams",
+            axum::routing::put(|| async { (StatusCode::OK, "{}") }),
+        )
         .route(
             "/api/webrtc",
             axum::routing::post(move || async move {
@@ -224,7 +232,11 @@ a=mid:1\r\n";
     assert_eq!(resp.status(), StatusCode::CREATED);
     assert_eq!(resp.headers().get("X-SWatch-WHEP-Mode").unwrap(), "go2rtc");
     assert_eq!(
-        resp.headers().get("content-type").unwrap().to_str().unwrap(),
+        resp.headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "application/sdp"
     );
     let location = resp
@@ -362,21 +374,41 @@ async fn mqtt_plugin_probe_ha_discovery_and_two_way_commands_work() {
             status: "recording".into(),
         }],
     );
-    assert!(configs.iter().any(|c| c.topic.contains("/select/") && c.topic.ends_with("/alert_mode/config")));
-    assert!(configs.iter().any(|c| c.topic.contains("/binary_sensor/") && c.topic.ends_with("/motion/config")));
-    assert!(configs.iter().any(|c| c.topic.contains("/camera/") && c.topic.ends_with("/snapshot/config")));
+    assert!(
+        configs
+            .iter()
+            .any(|c| c.topic.contains("/select/") && c.topic.ends_with("/alert_mode/config"))
+    );
+    assert!(
+        configs
+            .iter()
+            .any(|c| c.topic.contains("/binary_sensor/") && c.topic.ends_with("/motion/config"))
+    );
+    assert!(
+        configs
+            .iter()
+            .any(|c| c.topic.contains("/camera/") && c.topic.ends_with("/snapshot/config"))
+    );
 
-    let res_mode = handle_inbound_mqtt_command(&state, "swatch", "swatch/system/alert_mode/set", "night")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(res_mode, ("swatch/system/alert_mode".to_string(), "night".to_string()));
+    let res_mode =
+        handle_inbound_mqtt_command(&state, "swatch", "swatch/system/alert_mode/set", "night")
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        res_mode,
+        ("swatch/system/alert_mode".to_string(), "night".to_string())
+    );
 
-    let res_snooze = handle_inbound_mqtt_command(&state, "swatch", "swatch/system/snooze/set", "30")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(res_snooze, ("swatch/system/snooze".to_string(), "ON".to_string()));
+    let res_snooze =
+        handle_inbound_mqtt_command(&state, "swatch", "swatch/system/snooze/set", "30")
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        res_snooze,
+        ("swatch/system/snooze".to_string(), "ON".to_string())
+    );
 
     let (mut client, mut srv) = tokio::io::duplex(64);
     tokio::spawn(async move {
@@ -456,7 +488,12 @@ async fn go2rtc_sidecar_bridge_health_and_stream_registration() {
     .unwrap();
     assert!(used_bridge);
     assert_eq!(resolved_url, "rtsp://127.0.0.1:8554/swatch_cam_42");
-    assert!(registered_put.lock().unwrap().contains("name=swatch_cam_42"));
+    assert!(
+        registered_put
+            .lock()
+            .unwrap()
+            .contains("name=swatch_cam_42")
+    );
 }
 
 #[tokio::test]
@@ -619,13 +656,10 @@ async fn cli_linux_sudo_guard_data_dir_resolver_reset_password_and_login_e2e() {
     let pre_resp = app.clone().oneshot(login_ok_req(&old_pwd)).await.unwrap();
     assert_eq!(pre_resp.status(), StatusCode::OK);
 
-    let saved = run_reset_password_command(
-        dir.path(),
-        "Admin",
-        Some("NewStrongPass!2026".to_string()),
-    )
-    .await
-    .unwrap();
+    let saved =
+        run_reset_password_command(dir.path(), "Admin", Some("NewStrongPass!2026".to_string()))
+            .await
+            .unwrap();
     assert_eq!(saved, "NewStrongPass!2026");
 
     let bad_user_err =
@@ -644,10 +678,8 @@ async fn cli_linux_sudo_guard_data_dir_resolver_reset_password_and_login_e2e() {
         .await
         .unwrap();
     assert_eq!(new_ok.status(), StatusCode::OK);
-    let new_body: Value = serde_json::from_slice(
-        &new_ok.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap();
+    let new_body: Value =
+        serde_json::from_slice(&new_ok.into_body().collect().await.unwrap().to_bytes()).unwrap();
     let jwt_tok = new_body["data"]["token"].as_str().unwrap().to_string();
 
     let (ref_st, ref_body) = send_json(&app, "POST", "/api/v1/auth/refresh", &jwt_tok, None).await;

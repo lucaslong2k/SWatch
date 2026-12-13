@@ -84,10 +84,66 @@ pub fn test_dir_writable(dir: &Path) -> io::Result<()> {
 }
 
 pub fn test_existing_dir_writable(dir: &Path) -> io::Result<()> {
-    let probe = dir.join(WRITE_PROBE_FILE);
-    fs::write(&probe, b"ok")?;
-    let _ = fs::remove_file(&probe);
-    Ok(())
+    use std::io::Write;
+    let unique = format!(
+        "{WRITE_PROBE_FILE}.{}.{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+
+        let c_dir = CString::new(dir.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid path nul byte"))?;
+        let raw_dir_fd = unsafe {
+            libc::open(
+                c_dir.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+            )
+        };
+        if raw_dir_fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let dir_fd = unsafe { OwnedFd::from_raw_fd(raw_dir_fd) };
+        let c_probe = CString::new(unique.as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid probe nul byte"))?;
+        let raw_file_fd = unsafe {
+            libc::openat(
+                dir_fd.as_raw_fd(),
+                c_probe.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW,
+                0o600,
+            )
+        };
+        if raw_file_fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut file = unsafe { fs::File::from_raw_fd(raw_file_fd) };
+        let write_res = file.write_all(b"ok");
+        drop(file);
+        unsafe {
+            libc::unlinkat(dir_fd.as_raw_fd(), c_probe.as_ptr(), 0);
+        }
+        write_res
+    }
+    #[cfg(not(unix))]
+    {
+        let probe = dir.join(unique);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)?;
+        let write_res = file.write_all(b"ok");
+        drop(file);
+        let _ = fs::remove_file(&probe);
+        write_res
+    }
 }
 
 pub fn execute_storage_grant(raw_path: &str) -> Result<StorageGrantOutcome, AppError> {
@@ -190,6 +246,14 @@ pub fn build_storage_grant_command(path: &Path) -> String {
 }
 
 fn map_permission_error(path: &Path, err: io::Error) -> AppError {
+    #[cfg(unix)]
+    if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR))
+        && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return AppError::Forbidden(
+            "Không được phép dùng liên kết tượng trưng (symlink) làm thư mục lưu trữ".into(),
+        );
+    }
     if err.kind() == io::ErrorKind::PermissionDenied {
         let p = path.to_string_lossy().into_owned();
         AppError::StoragePermissionRequired {
@@ -361,15 +425,33 @@ pub fn create_storage_subfolder(
     }
 
     let target = parent_clean.join(&folder_name);
+    if let Ok(meta) = fs::symlink_metadata(&target)
+        && meta.file_type().is_symlink()
+    {
+        return Err(AppError::Forbidden(
+            "Không được phép dùng liên kết tượng trưng (symlink) làm thư mục lưu trữ".into(),
+        ));
+    }
     let validated_target = validate_storage_grant_path(&target.to_string_lossy())?;
 
-    let created = if validated_target.is_dir() {
+    let created = if matches!(fs::symlink_metadata(&validated_target), Ok(m) if m.is_dir()) {
         test_existing_dir_writable(&validated_target)
             .map_err(|e| map_permission_error(&validated_target, e))?;
         false
     } else {
         fs::create_dir(&validated_target)
             .map_err(|e| map_permission_error(&validated_target, e))?;
+        if let Some(exp_dev) = expected_dev_id
+            && path_dev_id(&validated_target) != Some(exp_dev)
+        {
+            let _ = fs::remove_dir(&validated_target);
+            return Err(AppError::coded_params(
+                StatusCode::CONFLICT,
+                ERR_STORAGE_DEVICE_DISCONNECTED,
+                json!({ "path": parent_clean_str }),
+                format!("Ổ lưu trữ tại '{parent_clean_str}' đã thay đổi hoặc bị rút ra"),
+            ));
+        }
         if let Err(err) = test_existing_dir_writable(&validated_target) {
             let _ = fs::remove_dir(&validated_target);
             return Err(map_permission_error(&validated_target, err));
@@ -390,24 +472,25 @@ pub fn browse_storage_locations(
     let mut suggested_roots = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    let mut push_suggested = |name: String,
-                              p: PathBuf,
-                              kind: &str,
-                              label_key: Option<&'static str>,
-                              label_params: Option<Map<String, Value>>| {
-        let clean = normalize_clean_path(&p);
-        let key = canonical_comparable_key(&clean);
-        if seen.insert(key) {
-            suggested_roots.push(entry_from_path(
-                name,
-                &clean,
-                kind,
-                label_key,
-                label_params,
-                &snap,
-            ));
-        }
-    };
+    let mut push_suggested =
+        |name: String,
+         p: PathBuf,
+         kind: &str,
+         label_key: Option<&'static str>,
+         label_params: Option<Map<String, Value>>| {
+            let clean = normalize_clean_path(&p);
+            let key = canonical_comparable_key(&clean);
+            if seen.insert(key) {
+                suggested_roots.push(entry_from_path(
+                    name,
+                    &clean,
+                    kind,
+                    label_key,
+                    label_params,
+                    &snap,
+                ));
+            }
+        };
 
     // Prioritize mounted non-OS external/data drives first so admins spot them immediately
     for m in &snap.mounted {
@@ -501,6 +584,11 @@ pub fn browse_storage_locations(
             ));
         }
         let valid = validate_no_traversal(raw)?;
+        if !valid.is_absolute() {
+            return Err(AppError::BadRequest(
+                "Đường dẫn duyệt lưu trữ phải là đường dẫn tuyệt đối".into(),
+            ));
+        }
         let abs = normalize_clean_path(&valid);
         let abs_str = abs.to_string_lossy().to_string();
 
@@ -532,10 +620,11 @@ pub fn browse_storage_locations(
                 .map_err(|e| map_permission_error(&abs, e))?
                 .flatten()
                 .filter_map(|ent| {
-                    let p = ent.path();
-                    if !p.is_dir() {
+                    let ft = ent.file_type().ok()?;
+                    if !ft.is_dir() || ft.is_symlink() {
                         return None;
                     }
+                    let p = ent.path();
                     let name = ent.file_name().to_string_lossy().to_string();
                     if name.starts_with('.') {
                         return None;
@@ -558,4 +647,39 @@ pub fn browse_storage_locations(
         unmounted_devices: snap.unmounted_external,
         directories,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use tempfile::TempDir;
+
+    #[test]
+    fn mkdir_rejects_symlink_target_and_browse_rejects_relative_paths() {
+        let dir = TempDir::new().unwrap();
+        let parent = dir.path().join("storage_parent");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&parent).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, parent.join("linked")).unwrap();
+
+        let err = create_storage_subfolder(&parent.to_string_lossy(), "linked", None).unwrap_err();
+        assert!(matches!(err, AppError::Forbidden(_)));
+
+        let browse_err = browse_storage_locations(dir.path(), Some("relative/path")).unwrap_err();
+        assert!(matches!(browse_err, AppError::BadRequest(_)));
+
+        // Direct test_existing_dir_writable must also reject a symlink via O_NOFOLLOW/O_DIRECTORY.
+        let link_path = parent.join("linked");
+        let link_err = test_existing_dir_writable(&link_path).unwrap_err();
+        assert!(matches!(
+            link_err.raw_os_error(),
+            Some(libc::ELOOP | libc::ENOTDIR)
+        ));
+        assert!(matches!(
+            map_permission_error(&link_path, link_err),
+            AppError::Forbidden(_)
+        ));
+    }
 }

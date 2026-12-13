@@ -24,7 +24,10 @@ pub struct HardwareProfile {
 fn read_process_rss_mb(sys: &mut System) -> f64 {
     #[cfg(target_os = "linux")]
     if let Ok(statm) = std::fs::read_to_string("/proc/self/statm")
-        && let Some(res_pages) = statm.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok())
+        && let Some(res_pages) = statm
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u64>().ok())
     {
         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as u64;
         return (res_pages * page_size) as f64 / 1_048_576.0;
@@ -43,9 +46,7 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-pub use super::cgroup_limits::{
-    CgroupV2Limits, parse_cgroup_v2_values, read_linux_cgroup_limits,
-};
+pub use super::cgroup_limits::{CgroupV2Limits, parse_cgroup_v2_values, read_linux_cgroup_limits};
 
 impl HardwareProfile {
     pub fn detect() -> Self {
@@ -140,6 +141,11 @@ impl HardwareProfile {
             .unwrap_or_else(|_| Self::detect())
     }
 
+    pub fn cached_ram_free_pct() -> f64 {
+        let lock = CACHED_HARDWARE.get_or_init(|| RwLock::new(Self::detect()));
+        lock.read().map(|guard| guard.ram_free_pct).unwrap_or(100.0)
+    }
+
     pub fn refresh_cache() -> Self {
         let fresh = Self::detect();
         let lock = CACHED_HARDWARE.get_or_init(|| RwLock::new(fresh.clone()));
@@ -147,5 +153,18 @@ impl HardwareProfile {
             *guard = fresh.clone();
         }
         fresh
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HardwareProfile;
+
+    #[test]
+    fn cached_ram_free_pct_matches_cached_profile() {
+        let p = HardwareProfile::refresh_cache();
+        assert!(p.cpu_cores >= 1);
+        let pct = HardwareProfile::cached_ram_free_pct();
+        assert!((0.0..=100.0).contains(&pct));
     }
 }

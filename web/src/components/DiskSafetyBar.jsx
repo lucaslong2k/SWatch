@@ -8,7 +8,9 @@ export function DiskSafetyBar({ volume, onPrune, isAdmin }) {
   const total = volume.total_bytes || 1;
   const used = Math.max(0, total - (volume.free_bytes || 0));
   const usedPct = Math.min(100, Math.max(0, (used / total) * 100));
-  const floorLinePct = Math.min(95, Math.max(5, 100 - volume.min_free_percent));
+  const minFreePct = volume.min_free_percent ?? 10;
+  const freePct = volume.free_percent ?? 0;
+  const floorLinePct = Math.min(95, Math.max(5, 100 - minFreePct));
   const showReadOnly = volume.writable === false && volume.status !== 'offline';
 
   return (
@@ -91,7 +93,7 @@ export function DiskSafetyBar({ volume, onPrune, isAdmin }) {
           style={{ width: `${usedPct.toFixed(1)}%` }}
         />
         <div
-          title={`${t.value('safetyFloorLabel')}: ${volume.min_free_percent}%`}
+          title={`${t.value('safetyFloorLabel')}: ${minFreePct}%`}
           class="absolute top-0 bottom-0 w-0.5 bg-amber-500"
           style={{ left: `${floorLinePct.toFixed(1)}%` }}
         />
@@ -99,7 +101,7 @@ export function DiskSafetyBar({ volume, onPrune, isAdmin }) {
 
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
         <span>
-          {formatBytes(used)} / {formatBytes(volume.total_bytes)} ({volume.free_percent.toFixed(1)}%{' '}
+          {formatBytes(used)} / {formatBytes(volume.total_bytes)} ({freePct.toFixed(1)}%{' '}
           {t.value('storageFreeSuffix')})
         </span>
         <span
@@ -111,7 +113,7 @@ export function DiskSafetyBar({ volume, onPrune, isAdmin }) {
         >
           {volume.safety_floor_reached
             ? t.value('safetyFloorBreached')
-            : `${t.value('safetyFloorLabel')}: ${volume.min_free_percent}%`}
+            : `${t.value('safetyFloorLabel')}: ${minFreePct}%`}
         </span>
       </div>
 

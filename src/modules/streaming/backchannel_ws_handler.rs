@@ -126,7 +126,8 @@ pub async fn handle_backchannel_ws(
     auth: AuthUser,
     ws: WebSocketUpgrade,
 ) -> Result<Response, AppError> {
-    let can_speak = authorize_camera_action(&state.pool, &auth, camera_id, CameraAction::Ptz).is_ok()
+    let can_speak = authorize_camera_action(&state.pool, &auth, camera_id, CameraAction::Ptz)
+        .is_ok()
         || authorize_camera_action(&state.pool, &auth, camera_id, CameraAction::Configure).is_ok();
     if !can_speak {
         return Err(AppError::Forbidden(
@@ -258,7 +259,10 @@ async fn forward_pcm_frame(
                 "code": "go2rtc_forward_failed",
                 "detail": err.to_string(),
             });
-            return socket.send(Message::Text(err_msg.to_string().into())).await.is_ok();
+            return socket
+                .send(Message::Text(err_msg.to_string().into()))
+                .await
+                .is_ok();
         }
         let ack = json!({
             "type": "backchannel_ack",
@@ -266,7 +270,10 @@ async fn forward_pcm_frame(
             "bytes_pcm": pcm_le.len(),
             "bytes_g711": encoded.len(),
         });
-        return socket.send(Message::Text(ack.to_string().into())).await.is_ok();
+        return socket
+            .send(Message::Text(ack.to_string().into()))
+            .await
+            .is_ok();
     }
 
     // Direct Pure-Rust RTSP ONVIF backchannel (`www.onvif.org/ver20/backchannel`)
@@ -292,7 +299,10 @@ async fn forward_pcm_frame(
                 "code": "backchannel_tx_failed",
                 "detail": err.to_string(),
             });
-            return socket.send(Message::Text(err_msg.to_string().into())).await.is_ok();
+            return socket
+                .send(Message::Text(err_msg.to_string().into()))
+                .await
+                .is_ok();
         }
         let ack = json!({
             "type": "backchannel_ack",
@@ -300,7 +310,10 @@ async fn forward_pcm_frame(
             "bytes_pcm": pcm_le.len(),
             "bytes_g711": encoded.len(),
         });
-        return socket.send(Message::Text(ack.to_string().into())).await.is_ok();
+        return socket
+            .send(Message::Text(ack.to_string().into()))
+            .await
+            .is_ok();
     }
 
     let detail = rtsp_failed_reason
@@ -311,7 +324,10 @@ async fn forward_pcm_frame(
         "code": "backchannel_unsupported",
         "detail": detail,
     });
-    socket.send(Message::Text(err_msg.to_string().into())).await.is_ok()
+    socket
+        .send(Message::Text(err_msg.to_string().into()))
+        .await
+        .is_ok()
 }
 
 fn encode_for_camera(codec: &str, pcm16_le: &[u8]) -> Vec<u8> {

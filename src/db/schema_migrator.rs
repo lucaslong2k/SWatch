@@ -5,7 +5,8 @@ use crate::utils::crypto_helper::sha256_hex;
 use crate::utils::time_formatter::unix_now_ms;
 
 const MIGRATION_0001_SQL: &str = include_str!("../../migrations/0001_initial_schema.sql");
-const MIGRATION_0002_SQL: &str = include_str!("../../migrations/0002_camera_onvif_events_toggle.sql");
+const MIGRATION_0002_SQL: &str =
+    include_str!("../../migrations/0002_camera_onvif_events_toggle.sql");
 const MIGRATION_0003_SQL: &str = include_str!("../../migrations/0003_ga_lifecycle_and_auth.sql");
 
 struct Migration {
@@ -49,7 +50,9 @@ fn add_column_if_missing(
     definition: &str,
 ) -> Result<(), AppError> {
     if !column_exists(conn, table, column)? {
-        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        conn.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {definition};"
+        ))?;
     }
     Ok(())
 }

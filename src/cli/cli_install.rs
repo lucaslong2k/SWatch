@@ -22,15 +22,15 @@ use super::install_manifest::{
 use super::install_package_installer::{PackageInstaller, PackageManager};
 use super::install_plan::InstallPlan;
 use super::install_port_picker::pick_install_port;
-use super::install_service_unit_writer::{
-    APPLY_PATH_UNIT_NAME, SERVICE_UNIT_NAME, ServiceUnitSet,
-};
+use super::install_service_unit_writer::{APPLY_PATH_UNIT_NAME, SERVICE_UNIT_NAME, ServiceUnitSet};
 use super::install_summary::{AdminSummary, InstallReport};
 use super::install_system_account::SystemAccount;
 use super::install_system_deps_log::{append_system_dep, locate_system_deps_file};
 use super::install_undo_stack::UndoStack;
 use super::lifecycle_systemctl::SystemctlControl;
-use super::single_instance_guard::{FileLockGuard, acquire_lifecycle_lock, is_daemon_lock_held, lifecycle_lock_path};
+use super::single_instance_guard::{
+    FileLockGuard, acquire_lifecycle_lock, is_daemon_lock_held, lifecycle_lock_path,
+};
 use crate::utils::path_remover::remove_path_if_exists;
 
 const SERVICE_ACTIVE_POLLS: u32 = 80;
@@ -47,7 +47,10 @@ pub struct InstallRequest {
 }
 
 impl InstallRequest {
-    pub fn from_invocation(inv: &CliInvocation, options: &InstallOptions) -> Result<Self, CliError> {
+    pub fn from_invocation(
+        inv: &CliInvocation,
+        options: &InstallOptions,
+    ) -> Result<Self, CliError> {
         Ok(Self {
             data_dir: options
                 .data_dir
@@ -151,9 +154,7 @@ pub async fn run_install_command(req: InstallRequest) -> Result<CliOutput, CliEr
             if !lock_existed {
                 let _ = std::fs::remove_file(&lock_path);
             }
-            if !lock_parent_existed
-                && let Some(parent) = &lock_parent
-            {
+            if !lock_parent_existed && let Some(parent) = &lock_parent {
                 let _ = std::fs::remove_dir(parent);
             }
             return Err(err);
@@ -162,15 +163,18 @@ pub async fn run_install_command(req: InstallRequest) -> Result<CliOutput, CliEr
     if !lock_existed || !lock_parent_existed {
         let lp = (!lock_existed).then(|| lock_path.clone());
         let parent_rm = (!lock_parent_existed).then_some(lock_parent).flatten();
-        undo.push(format!("dọn khóa vòng đời {}", lock_path.display()), move || {
-            if let Some(p) = &lp {
-                let _ = std::fs::remove_file(p);
-            }
-            if let Some(dir) = &parent_rm {
-                let _ = std::fs::remove_dir(dir);
-            }
-            Ok(())
-        });
+        undo.push(
+            format!("dọn khóa vòng đời {}", lock_path.display()),
+            move || {
+                if let Some(p) = &lp {
+                    let _ = std::fs::remove_file(p);
+                }
+                if let Some(dir) = &parent_rm {
+                    let _ = std::fs::remove_dir(dir);
+                }
+                Ok(())
+            },
+        );
     }
     let logger = match InstallLogger::open(&ctx.paths.log_dir, !req.json) {
         Ok(log) => log,
@@ -215,10 +219,9 @@ impl<'a> InstallRun<'a> {
         lock: FileLockGuard,
         lock_path: PathBuf,
     ) -> Self {
-        let mut manifest = ctx
-            .existing
-            .clone()
-            .unwrap_or_else(|| InstallManifest::new(env!("CARGO_PKG_VERSION"), port, &req.data_dir));
+        let mut manifest = ctx.existing.clone().unwrap_or_else(|| {
+            InstallManifest::new(env!("CARGO_PKG_VERSION"), port, &req.data_dir)
+        });
         manifest.installed_version = env!("CARGO_PKG_VERSION").to_string();
         manifest.server_port = port;
         manifest.paths = ctx.paths.clone();
@@ -251,7 +254,9 @@ impl<'a> InstallRun<'a> {
         let outcomes = std::mem::take(&mut self.undo).rollback();
         for outcome in &outcomes {
             match &outcome.error {
-                None => self.logger.record("rollback", StepLevel::Pass, &outcome.label),
+                None => self
+                    .logger
+                    .record("rollback", StepLevel::Pass, &outcome.label),
                 Some(e) => self.logger.record(
                     "rollback",
                     StepLevel::Warn,
@@ -321,9 +326,17 @@ impl<'a> InstallRun<'a> {
                 .install(package)
                 .map_err(|e| self.fail("packages", e))?;
             self.manifest.record_package(manager.name(), package);
-            append_system_dep(&deps_file, package, &command, "gói tối thiểu để SWatch chạy ổn định")
-                .map_err(|e| self.fail("packages", e))?;
-            self.pass("packages", &format!("Đã cài {package} bằng {}", manager.name()));
+            append_system_dep(
+                &deps_file,
+                package,
+                &command,
+                "gói tối thiểu để SWatch chạy ổn định",
+            )
+            .map_err(|e| self.fail("packages", e))?;
+            self.pass(
+                "packages",
+                &format!("Đã cài {package} bằng {}", manager.name()),
+            );
         }
         if !self.ctx.sandboxed {
             let ca_check = check_ca_certificates(&DoctorContext {
@@ -358,7 +371,8 @@ impl<'a> InstallRun<'a> {
 
     fn cleanup_legacy(&mut self) -> Result<(), CliError> {
         if self.systemctl.is_active(SERVICE_UNIT_NAME) {
-            self.systemctl.stop(&[SERVICE_UNIT_NAME, APPLY_PATH_UNIT_NAME]);
+            self.systemctl
+                .stop(&[SERVICE_UNIT_NAME, APPLY_PATH_UNIT_NAME]);
             self.undo.push("khởi động lại dịch vụ cũ", || {
                 SystemctlControl::detect().start(&[SERVICE_UNIT_NAME]);
                 Ok(())
@@ -373,7 +387,10 @@ impl<'a> InstallRun<'a> {
                 .snapshot_file(&path)
                 .and_then(|()| remove_path_if_exists(&path).map(|_| ()))
                 .map_err(|e| self.fail("legacy", e))?;
-            self.pass("legacy", &format!("Đã gỡ cấu hình đặc quyền cũ {}", path.display()));
+            self.pass(
+                "legacy",
+                &format!("Đã gỡ cấu hình đặc quyền cũ {}", path.display()),
+            );
         }
         Ok(())
     }
@@ -383,9 +400,14 @@ impl<'a> InstallRun<'a> {
         let mut dirs = vec![data_dir.clone(), self.ctx.paths.log_dir.clone()];
         dirs.extend(DATA_SUBDIRS.iter().map(|name| data_dir.join(name)));
         for dir in dirs {
-            self.undo.ensure_dir(&dir).map_err(|e| self.fail("layout", e))?;
+            self.undo
+                .ensure_dir(&dir)
+                .map_err(|e| self.fail("layout", e))?;
         }
-        self.pass("layout", &format!("Đã chuẩn bị thư mục {}", data_dir.display()));
+        self.pass(
+            "layout",
+            &format!("Đã chuẩn bị thư mục {}", data_dir.display()),
+        );
         Ok(())
     }
 
@@ -398,7 +420,10 @@ impl<'a> InstallRun<'a> {
         installer
             .link_short_name(&mut self.undo)
             .map_err(|e| self.fail("binary", e))?;
-        self.pass("binary", &format!("Tệp thực thi {:?}: {}", action, paths.binary_path.display()));
+        self.pass(
+            "binary",
+            &format!("Tệp thực thi {:?}: {}", action, paths.binary_path.display()),
+        );
         Ok(())
     }
 
@@ -416,8 +441,11 @@ impl<'a> InstallRun<'a> {
             self.undo.track_if_absent(&data_dir.join(name));
         }
         if let Some(dir) = &self.req.options.recordings_dir {
-            self.undo.ensure_dir(dir).map_err(|e| self.fail("database", e))?;
-            self.undo.track_if_absent(&dir.join(crate::config::app_config::VOLUME_META_FILENAME));
+            self.undo
+                .ensure_dir(dir)
+                .map_err(|e| self.fail("database", e))?;
+            self.undo
+                .track_if_absent(&dir.join(crate::config::app_config::VOLUME_META_FILENAME));
         }
         let outcome = initialize_database(&DatabaseInitRequest {
             data_dir: &data_dir,
@@ -437,10 +465,17 @@ impl<'a> InstallRun<'a> {
         }
         for dir in [&data_dir, &outcome.default_volume_path] {
             if !self.account.chown_tree(dir) {
-                self.logger.record("database", StepLevel::Warn, &format!("Không đổi được chủ sở hữu {}", dir.display()));
+                self.logger.record(
+                    "database",
+                    StepLevel::Warn,
+                    &format!("Không đổi được chủ sở hữu {}", dir.display()),
+                );
             }
         }
-        self.pass("database", &format!("Cơ sở dữ liệu sẵn sàng, cổng {}", self.port));
+        self.pass(
+            "database",
+            &format!("Cơ sở dữ liệu sẵn sàng, cổng {}", self.port),
+        );
         Ok(outcome)
     }
 
@@ -466,9 +501,15 @@ impl<'a> InstallRun<'a> {
         self.undo
             .snapshot_file(&manifest_path)
             .map_err(|e| self.fail("manifest", e))?;
-        self.manifest.save_atomic().map_err(|e| self.fail("manifest", e))?;
+        self.manifest
+            .save_atomic()
+            .map_err(|e| self.fail("manifest", e))?;
         if !self.account.chown_tree(&self.req.data_dir) {
-            self.logger.record("manifest", StepLevel::Warn, "Không đổi được chủ sở hữu thư mục dữ liệu");
+            self.logger.record(
+                "manifest",
+                StepLevel::Warn,
+                "Không đổi được chủ sở hữu thư mục dữ liệu",
+            );
         }
         self.pass("manifest", &format!("Đã ghi {}", manifest_path.display()));
         Ok(())
@@ -477,7 +518,10 @@ impl<'a> InstallRun<'a> {
     async fn activate_services(&mut self) -> Result<bool, CliError> {
         let units = [SERVICE_UNIT_NAME, APPLY_PATH_UNIT_NAME];
         if !self.systemctl.daemon_reload() {
-            return Err(self.fail("services", CliError::general("systemctl daemon-reload thất bại")));
+            return Err(self.fail(
+                "services",
+                CliError::general("systemctl daemon-reload thất bại"),
+            ));
         }
         self.undo.push("tắt dịch vụ vừa kích hoạt", move || {
             let ctl = SystemctlControl::detect();
@@ -490,7 +534,10 @@ impl<'a> InstallRun<'a> {
             return Err(self.fail("services", CliError::general("systemctl enable thất bại")));
         }
         if self.req.options.no_start || self.ctx.sandboxed {
-            self.pass("services", "Đã kích hoạt đơn vị systemd (không khởi động dịch vụ)");
+            self.pass(
+                "services",
+                "Đã kích hoạt đơn vị systemd (không khởi động dịch vụ)",
+            );
             return Ok(false);
         }
         if !self.systemctl.start(&units) {

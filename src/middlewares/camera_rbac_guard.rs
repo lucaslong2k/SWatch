@@ -39,9 +39,11 @@ pub fn authorize_camera_action(
     let subject_id = user.subject_id;
 
     let allowed: Option<i64> = pool.read(|conn| {
-        conn.query_row(&sql, params![subject_type, subject_id, camera_id], |r| r.get(0))
-            .optional()
-            .map_err(AppError::from)
+        conn.query_row(&sql, params![subject_type, subject_id, camera_id], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(AppError::from)
     })?;
 
     if allowed == Some(1) {

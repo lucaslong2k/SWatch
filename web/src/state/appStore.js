@@ -105,12 +105,37 @@ export async function toggleLocale() {
   localStorage.setItem('swatch_locale', next);
 }
 
+const toastTimers = new Map();
+
+export function dismissToast(id) {
+  const timer = toastTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    toastTimers.delete(id);
+  }
+  toasts.value = toasts.value.filter((item) => item.id !== id);
+}
+
 export function pushToast(message, kind = 'info') {
+  if (!message) return;
   const id = Date.now() + Math.random();
-  toasts.value = [...toasts.value, { id, message, kind }];
-  setTimeout(() => {
+  const next = [...toasts.value, { id, message, kind }];
+  if (next.length > 5) {
+    const evicted = next.slice(0, next.length - 5);
+    for (const item of evicted) {
+      const tmr = toastTimers.get(item.id);
+      if (tmr) {
+        clearTimeout(tmr);
+        toastTimers.delete(item.id);
+      }
+    }
+  }
+  toasts.value = next.slice(-5);
+  const timer = setTimeout(() => {
+    toastTimers.delete(id);
     toasts.value = toasts.value.filter((item) => item.id !== id);
   }, 4000);
+  toastTimers.set(id, timer);
 }
 
 function hasSessionHint() {
@@ -169,10 +194,28 @@ setMustChangePasswordHandler(() => {
 });
 
 export async function logout() {
+  if (overviewRefreshTimer) {
+    clearTimeout(overviewRefreshTimer);
+    overviewRefreshTimer = null;
+  }
   await apiRequest('/api/v1/auth/logout', { method: 'POST' }).catch(() => null);
   clearSessionHint();
   mustChangePassword.value = false;
   authUser.value = null;
+  showBackupModal.value = false;
+  showUsersModal.value = false;
+  kioskMode.value = false;
+  overviewData.value = null;
+  camerasList.value = [];
+  liveEvents.value = [];
+  unreadEventsCount.value = 0;
+  hardwareHealth.value = null;
+  storageVolumes.value = [];
+  pluginsList.value = [];
+  notificationChannels.value = [];
+  alertRules.value = [];
+  lastOffsiteSync.value = null;
+  updateStatus.value = null;
 }
 
 export async function changePassword(currentPassword, newPassword) {
@@ -231,32 +274,44 @@ export async function refreshAlertMode() {
   }
 }
 
-export async function refreshStorageVolumes() {
+export async function refreshStorageVolumes({ throwOnError = false, silent = false } = {}) {
   try {
     storageVolumes.value = (await apiRequest('/api/v1/storage/volumes')) || [];
+    return storageVolumes.value;
   } catch (err) {
-    pushToast(err.message, 'error');
+    if (!silent) pushToast(err.message, 'error');
+    if (throwOnError) throw err;
+    return null;
   }
 }
 
-export async function refreshPlugins() {
+export async function refreshPlugins({ throwOnError = false } = {}) {
   try {
     pluginsList.value = (await apiRequest('/api/v1/plugins')) || [];
-  } catch {
+    return pluginsList.value;
+  } catch (err) {
+    if (throwOnError) throw err;
+    return null;
   }
 }
 
-export async function refreshNotificationChannels() {
+export async function refreshNotificationChannels({ throwOnError = false } = {}) {
   try {
     notificationChannels.value = (await apiRequest('/api/v1/notifications/channels')) || [];
-  } catch {
+    return notificationChannels.value;
+  } catch (err) {
+    if (throwOnError) throw err;
+    return null;
   }
 }
 
-export async function refreshAlertRules() {
+export async function refreshAlertRules({ throwOnError = false } = {}) {
   try {
     alertRules.value = (await apiRequest('/api/v1/notifications/rules')) || [];
-  } catch {
+    return alertRules.value;
+  } catch (err) {
+    if (throwOnError) throw err;
+    return null;
   }
 }
 

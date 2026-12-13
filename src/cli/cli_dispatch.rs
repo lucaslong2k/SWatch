@@ -16,10 +16,10 @@ use super::cli_dry_run::dry_run_output;
 use super::cli_exit_codes::CliError;
 use super::cli_help::help_text;
 use super::cli_install::{InstallRequest, run_install_command};
-use super::cli_release_sign::run_release_sign_command;
-use super::cli_repair::run_repair_command;
 use super::cli_log_reader::{LogQuery, run_logs_command};
 use super::cli_outcome::CliOutput;
+use super::cli_release_sign::run_release_sign_command;
+use super::cli_repair::run_repair_command;
 use super::cli_storage_ops::{
     run_storage_add_command, run_storage_check_command, run_storage_grant_command,
     run_storage_ls_command, run_storage_set_default_command,
@@ -31,8 +31,8 @@ use super::cli_system_ops::{
 use super::cli_uninstall::run_uninstall_command_with_options;
 use super::cli_update_ops::{
     run_update_apply_or_check_command, run_update_apply_staged_command,
-    run_update_rollback_command, run_update_schedule_set_command,
-    run_update_schedule_show_command, run_update_status_command,
+    run_update_rollback_command, run_update_schedule_set_command, run_update_schedule_show_command,
+    run_update_status_command,
 };
 use super::cli_user_ops::{run_passwd_command, run_user_ls_command};
 
@@ -153,9 +153,9 @@ pub async fn dispatch(inv: &CliInvocation) -> Result<CliOutput, CliError> {
         }
         CliCommand::UpdateApplyStaged => run_update_apply_staged_command(data_dir, json).await,
         CliCommand::UpdateScheduleShow => text(run_update_schedule_show_command(data_dir, json)),
-        CliCommand::UpdateScheduleSet { times, policy } => text(
-            run_update_schedule_set_command(data_dir, times, policy.as_deref(), json).await,
-        ),
+        CliCommand::UpdateScheduleSet { times, policy } => {
+            text(run_update_schedule_set_command(data_dir, times, policy.as_deref(), json).await)
+        }
         CliCommand::ReleaseSign { args } => text(run_release_sign_command(args, json)),
         CliCommand::Repair => text(run_repair_command(data_dir, inv.dry_run, json)),
         CliCommand::Install(opts) => {

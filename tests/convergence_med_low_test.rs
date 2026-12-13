@@ -148,10 +148,7 @@ async fn prefer_udp_learned_persists_once_and_clears_on_transport_change_or_dele
     assert!(src.prefer_udp_learned());
 
     // 2. Stored hint exists for "auto", then clears automatically when transport switches to "tcp".
-    let persisted = state
-        .pool
-        .read(|c| get_setting(c, &key))
-        .unwrap();
+    let persisted = state.pool.read(|c| get_setting(c, &key)).unwrap();
     assert_eq!(persisted.as_deref(), Some("1"));
 
     let put_resp = app
@@ -171,10 +168,7 @@ async fn prefer_udp_learned_persists_once_and_clears_on_transport_change_or_dele
         .unwrap();
     assert_eq!(put_resp.status(), StatusCode::OK);
 
-    let cleared = state
-        .pool
-        .read(|c| get_setting(c, &key))
-        .unwrap();
+    let cleared = state.pool.read(|c| get_setting(c, &key)).unwrap();
     assert!(
         cleared.is_none(),
         "Switching away from 'auto' must clear stale rtsp_udp_learned hint"
@@ -306,8 +300,11 @@ async fn live_mp4_codec_isolation_matrix_and_openapi_v1_6_0_contracts() {
     }
 
     // Case A: G.711 PCMA camera
-    let (hub_g711, _tx1) =
-        MediaHub::start_synthetic(cam_id, codec_h264_with_audio(Some(AudioCodecType::Pcma)), Vec::new());
+    let (hub_g711, _tx1) = MediaHub::start_synthetic(
+        cam_id,
+        codec_h264_with_audio(Some(AudioCodecType::Pcma)),
+        Vec::new(),
+    );
     state.media_hubs.lock().await.insert(cam_id, hub_g711);
 
     // A1: Default native client -> keeps raw G.711 (`alaw` + `soun`)
@@ -353,8 +350,11 @@ async fn live_mp4_codec_isolation_matrix_and_openapi_v1_6_0_contracts() {
     }
 
     // Case B: AAC camera with `?mse=1` -> keeps `mp4a` alongside `avc1`, `X-SWatch-G711-Stripped: 0`
-    let (hub_aac, _tx2) =
-        MediaHub::start_synthetic(cam_id, codec_h264_with_audio(Some(AudioCodecType::Aac)), Vec::new());
+    let (hub_aac, _tx2) = MediaHub::start_synthetic(
+        cam_id,
+        codec_h264_with_audio(Some(AudioCodecType::Aac)),
+        Vec::new(),
+    );
     state.media_hubs.lock().await.insert(cam_id, hub_aac);
 
     let (st, _, stripped, init_aac_mse) = fetch_live_bootstrap(
@@ -386,7 +386,10 @@ async fn live_mp4_codec_isolation_matrix_and_openapi_v1_6_0_contracts() {
     assert_eq!(oa_resp.status(), StatusCode::OK);
     let oa: serde_json::Value =
         serde_json::from_slice(&oa_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(oa["info"]["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(
+        oa["info"]["version"].as_str(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
     assert!(oa["paths"]["/streams/{id}/live.mp4"]["get"]["parameters"].is_array());
     assert!(oa["paths"]["/storage/browse"]["get"]["parameters"].is_array());
     assert!(oa["paths"]["/storage/volumes/{id}/default"]["put"].is_object());

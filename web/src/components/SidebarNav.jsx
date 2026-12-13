@@ -1,3 +1,4 @@
+import { useEffect } from 'preact/hooks';
 import {
   Activity,
   Bell,
@@ -28,6 +29,15 @@ export function SidebarNav({ mobileOpen, onClose }) {
   const userRole = authUser.value?.user?.role;
   const isAdmin = userRole === 'admin';
   const isOperatorOrAdmin = userRole === 'admin' || userRole === 'operator';
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, onClose]);
 
   const items = [
     { id: 'overview', label: t.value('navOverview'), icon: LayoutDashboard },
@@ -72,7 +82,8 @@ export function SidebarNav({ mobileOpen, onClose }) {
           <button
             type="button"
             onClick={onClose}
-            class="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label={t.value('close')}
+            class="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <X class="w-4 h-4" />
           </button>

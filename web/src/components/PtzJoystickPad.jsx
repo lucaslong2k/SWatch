@@ -33,6 +33,15 @@ export function PtzJoystickPad({ camera, onClose }) {
     loadPresets();
   }, [camera.id]);
 
+  useEffect(() => {
+    if (!onClose) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const sendMove = async (pan, tilt, zoom = 0) => {
     try {
       await apiRequest(`/api/v1/cameras/${camera.id}/ptz/move`, {
@@ -99,9 +108,11 @@ export function PtzJoystickPad({ camera, onClose }) {
     <button
       type="button"
       title={label}
+      aria-label={label}
       onPointerDown={() => sendMove(pan, tilt, zoom)}
       onPointerUp={sendStop}
       onPointerLeave={sendStop}
+      onPointerCancel={sendStop}
       class="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-white/5 hover:bg-brand-500 hover:text-white active:scale-95 transition flex items-center justify-center cursor-pointer select-none"
     >
       <Icon class="w-4 h-4" />
@@ -115,7 +126,12 @@ export function PtzJoystickPad({ camera, onClose }) {
           {t.value('ptzTitle')} • {camera.name}
         </div>
         {onClose && (
-          <button type="button" onClick={onClose} class="p-1 rounded hover:bg-slate-100 dark:hover:bg-white/10">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.value('close')}
+            class="p-1 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+          >
             <X class="w-3.5 h-3.5" />
           </button>
         )}
@@ -130,6 +146,7 @@ export function PtzJoystickPad({ camera, onClose }) {
           <button
             type="button"
             title={t.value('ptzStopBtn')}
+            aria-label={t.value('ptzStopBtn')}
             onClick={sendStop}
             class="p-2.5 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-300 hover:bg-rose-500 hover:text-white flex items-center justify-center cursor-pointer"
           >
@@ -167,6 +184,7 @@ export function PtzJoystickPad({ camera, onClose }) {
                 <button
                   type="button"
                   onClick={() => handleDeletePreset(p.token)}
+                  aria-label={`${t.value('deleteBtn')} ${p.name}`}
                   class="px-1.5 py-1 text-rose-500 hover:bg-rose-500/15 cursor-pointer"
                 >
                   <Trash2 class="w-3 h-3" />

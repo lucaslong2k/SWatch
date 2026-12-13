@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::utils::command_runner::run_command_sync;
+use crate::utils::command_runner::{run_command_sync, validate_block_device_path};
 use crate::utils::path_validator::resolve_existing_prefix;
 
 pub const NEAR_FULL_DEFAULT_THRESHOLD_PCT: f64 = 15.0;
@@ -142,7 +142,7 @@ pub fn build_mount_hint_command(
     {
         return None;
     }
-    if !device_path.starts_with("/dev/") || device_path.contains('\0') {
+    if validate_block_device_path(device_path).is_err() {
         return None;
     }
     let slug = sanitize_mount_slug(label, name);
@@ -290,12 +290,8 @@ fn walk_lsblk_node(
         && !device_path.is_empty()
         && !is_ignored_unmounted_fs(fstype.as_deref())
     {
-        let mount_hint_command = build_mount_hint_command(
-            &device_path,
-            &name,
-            label.as_deref(),
-            fstype.as_deref(),
-        );
+        let mount_hint_command =
+            build_mount_hint_command(&device_path, &name, label.as_deref(), fstype.as_deref());
         out.unmounted_external.push(UnmountedBlockDeviceDto {
             device_path,
             name,
@@ -343,7 +339,11 @@ fn fallback_snapshot_from_sysinfo() -> BlockDeviceSnapshot {
         snap.mounted.push(MountedBlockInfo {
             device_path: dev_str,
             mount_point: mp,
-            filesystem_type: if fs_str.is_empty() { None } else { Some(fs_str) },
+            filesystem_type: if fs_str.is_empty() {
+                None
+            } else {
+                Some(fs_str)
+            },
             label: None,
             is_external: disk.is_removable() || mount_looks_external,
             transport: None,

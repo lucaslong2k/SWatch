@@ -78,7 +78,8 @@ pub fn remove_swatch_videos_safely(
             continue;
         }
         let full = vol_dir.join(rel);
-        if fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) && fs::remove_file(&full).is_ok() {
+        if fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) && fs::remove_file(&full).is_ok()
+        {
             removed.push(full.display().to_string());
             handled.insert(full);
         }

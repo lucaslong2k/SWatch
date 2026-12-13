@@ -2,27 +2,48 @@
 
 Ghi chú chi tiết từng bản phát hành được đính kèm trực tiếp trên mỗi **GitHub Release & Git Tag** tại [Releases](https://github.com/lucaslong24/SWatch/releases). Tệp này lưu tóm tắt ngắn gọn các mốc phát hành chính theo [Semantic Versioning](https://semver.org/).
 
-## [1.0.1] - 2026-12-13
+## [1.0.2] - 2026-12-13
+
+Bản phát hành ổn định **1.0.2** tập trung vào song ngữ đầy đủ `VI/EN`, trình chọn ổ đĩa trực quan, cứng hóa bảo mật & CLI listener, tối ưu hiệu năng cho phần cứng `1 CPU / 1 GB RAM` và hoàn thiện trải nghiệm giao diện Web SPA.
 
 ### Added
-- `src/modules/storage/block_device_inspector.rs`, `src/modules/storage/storage_grant.rs`, `src/modules/storage/storage_controller.rs`, `src/lib.rs`, `tests/storage_picker_ux_test.rs`: Bộ kiểm tra thiết bị khối (`lsblk -J` kèm fallback `sysinfo`) nhận diện ổ ngoài/ổ rời đã gắn và chưa gắn (kèm lệnh gắn mẫu POSIX single-quote an toàn), loại hệ tập tin, nhãn đĩa, nhận diện phân vùng hệ điều hành qua `st_dev` và cổng `POST /api/v1/storage/mkdir` tạo thư mục con trực tiếp hỗ trợ đường dẫn có dấu cách kèm chống ghi nhầm khi ổ bị rút giữa chừng (`409 ERR_STORAGE_DEVICE_DISCONNECTED` + `expected_dev_id`).
-- `web/src/components/StoragePickerPanel.jsx`, `web/src/components/DiskSafetyBar.jsx`, `web/src/pages/StoragePage.jsx`, `web/src/locales/{vi,en}.js`: Bộ chọn ổ đĩa & thư mục trực quan cho quản trị viên (tự gợi ý tên, tạo thư mục con ngay trong bộ chọn, danh sách ổ ngoài chưa gắn kèm sao chép lệnh gắn một chạm, 3 cảnh báo chủ động cho ổ hệ điều hành / ổ gần đầy / thiếu quyền ghi kèm hộp lệnh cấp quyền `sudo swatch storage grant '<path>'` một chạm trên cả bộ chọn lẫn thẻ vùng lưu trữ hiện có; `770/770` khóa `VI/EN`).
-- `web/scripts/checkI18n.mjs`, `web/package.json`, `web/src/utils/preservedTerms.js`, `tests/i18n_error_contract_test.rs`: Cổng kiểm tra tự động chặn cứng (`npm run check:i18n` gắn vào `npm run build` và bài kiểm thử hợp đồng Rust) phát hiện lệch khóa, lệch biến nội suy `{param}`, chuỗi tiếng Việt lọt sang bản `en`, chuỗi hiển thị cứng ngoài danh sách tên riêng chuẩn (`Telegram`, `MQTT`, `S3`, `ONVIF`, `RTSP`...) và lỗi máy chủ thiếu mã lỗi chuẩn.
-- `web/src/utils/errorLocalizer.js`, `web/src/utils/statusLocalizer.js`: Tập trung ánh xạ mã lỗi máy chủ (`code` + `params`), trạng thái thiết bị/ổ đĩa/phân đoạn/S.M.A.R.T, vai trò RBAC, chế độ cảnh báo, loại sự kiện và trạng thái cập nhật sang song ngữ `VI/EN`.
+- **Song ngữ đầy đủ `VI/EN` (`001-full-bilingual-i18n`)**:
+  - Mở rộng `ApiResponse` (`src/utils/api_response.rs`) với trường `code` + `params` an toàn, ánh xạ toàn bộ `AppError` sang mã lỗi ổn định (`52` mã chuẩn), bổ sung khóa i18n có cấu trúc cho nhãn gợi ý lưu trữ, chẩn đoán S.M.A.R.T và kết quả gửi thử thông báo (giữ tương thích ngược `message`/`name`/`detail`).
+  - Tự động nhận diện ngôn ngữ trình duyệt lần mở đầu (`vi*` → Tiếng Việt, còn lại → English) kèm lưu bền lựa chọn thủ công; bổ sung `errorLocalizer.js`, `statusLocalizer.js`, `preservedTerms.js`, danh mục `779/779` khóa `VI/EN` và cổng kiểm tra tự động `npm run check:i18n` + `tests/i18n_error_contract_test.rs`.
+- **Trình chọn ổ đĩa & an toàn tháo nóng (`002-storage-picker-ux`)**:
+  - Bổ sung `src/modules/storage/block_device_inspector.rs` (`lsblk -J -b` + fallback `sysinfo`), phát hiện phân vùng hệ điều hành qua `st_dev`, lệnh gắn mẫu POSIX single-quote an toàn cho ổ ngoài chưa gắn, cổng `POST /api/v1/storage/mkdir` và chống ghi nhầm khi rút ổ giữa chừng (`409 ERR_STORAGE_DEVICE_DISCONNECTED` + `expected_dev_id`).
+  - Bổ sung `StoragePickerPanel.jsx` và `DiskSafetyBar.jsx` với cảnh báo chủ động ổ hệ điều hành / ổ gần đầy / thiếu quyền ghi kèm lệnh `sudo swatch storage grant '<path>'` một chạm (ẩn khỏi vai trò không phải quản trị viên).
+- **Kiểm thử & Cổng chất lượng (`v1.0.2`)**:
+  - Bổ sung script kiểm tra tĩnh/unit không phụ thuộc ngoài cho frontend (`npm run lint`, `npm run typecheck`, `npm test` trong `web/scripts/`) và bộ kiểm thử hồi quy `tests/v1_0_2_audit_regression_test.rs`.
 
-### Changed
-- `src/utils/api_response.rs`, `src/cli/cli_exit_codes.rs`, `src/cli/cli_storage_ops.rs`, `src/modules/storage/storage_grant.rs`, `src/modules/hardware/smart_disk_monitor.rs`, `src/modules/notifications/notification_controller.rs`: Mở rộng `ApiResponse` với trường `params` an toàn (không chứa bí mật) và bảo đảm 100% phản hồi `AppError` luôn trả mã `code` ổn định (50 mã lỗi chuẩn); bổ sung `label_key`/`label_params` cho nhãn gợi ý ổ đĩa, `message_key`/`message_items` cho chẩn đoán S.M.A.R.T và `detail_key`/`detail_params` cho kết quả gửi thử thông báo (giữ tương thích ngược trường `message`/`name`/`detail`).
-- `web/src/utils/i18n.js`, `web/src/state/appStore.js`, `web/src/utils/apiClient.js`, `web/src/locales/{vi,en}.js`, `web/src/components/*`, `web/src/pages/*`: Tự động nhận diện ngôn ngữ trình duyệt lần mở đầu (`vi*` → Tiếng Việt, còn lại → English) kèm lưu bền lựa chọn thủ công; hỗ trợ nội suy `{param}` an toàn (không lộ `{param}` thô); chuẩn hoá 100% nhãn UI, placeholder, tooltip/`aria-label`, toast, gợi ý ổ đĩa và thông báo lỗi trên toàn bộ 60 tệp giao diện Web (`749/749` khóa `VI/EN`).
+### Security
+- **Chống SSRF chuyển hướng HTTP & DNS Rebinding** (`src/utils/ssrf_guard.rs`, `src/utils/http_client.rs`, `src/utils/http_stream_download.rs`, `src/modules/discovery/onvif_soap_client.rs`): Hậu kiểm DNS trước khi kết nối, áp dụng `RedirectSsrfPolicy::{OutboundService, CameraProbe}` trên mọi bước chuyển hướng (chặn metadata `169.254.169.254`, loopback, `0.0.0.0`) và tước bỏ `Authorization`/`X-API-Key`/`Cookie` khi đổi origin/scheme/port.
+- **Chặt chẽ RBAC API Key & Vé luồng** (`src/middlewares/auth_guard.rs`, `src/modules/auth/stream_ticket_service.rs`, `src/modules/events/event_service.rs`, `src/modules/storage/storage_controller.rs`): Giới hạn quyền `api_key` không vượt quá vai trò hiện tại của chủ sở hữu (`cap_api_key_role`), kiểm tra thu hồi/hết hạn khóa và trạng thái chủ sở hữu khi tiêu thụ `?ticket=`, cho phép vai trò `api_client` phát hành vé luồng giới hạn phạm vi, lọc `camera_id IN (...)` trước `LIMIT` trong truy vấn sự kiện, và ẩn `grant_command`/đường dẫn nhạy cảm khỏi vai trò không phải `admin`.
+- **Cứng hóa Updater & Storage TOCTOU** (`src/modules/system/{update_apply_gate.rs,update_binary_swapper.rs,updater_service.rs,system_controller.rs}`, `src/modules/storage/storage_grant.rs`): Chặn hạ cấp phiên bản, xác thực kiến trúc mục tiêu, từ chối symlink và `O_NOFOLLOW` + `create_new(true)` khi kiểm tra ghi/tráo binary, giới hạn xóa tệp chỉ trong thư mục `staged/`, tham số hóa SQL cho `VACUUM INTO ?1` và nhật ký kiểm toán, đặt cờ `; Secure` trên cookie HTTPS và giới hạn bộ nhớ `RateLimiter` (`10_000` mục) + chuẩn hóa địa chỉ IPv4-mapped IPv6 trong `trusted_proxy_extractor.rs`.
 
-### Fixed
+### Fixed & Changed
+- **Độ chính xác CLI Listener & IPv6** (`src/cli/cli_runtime_listener.rs`, `src/main.rs`, `src/cli/{cli_system_ops.rs,cli_local_daemon_client.rs,cli_doctor_checks.rs,cli_runner.rs}`): Tách tệp trạng thái `runtime-listener.json` độc lập khỏi `runtime-health.json`, báo cáo đúng `listen_host`, `bind_addr`, `local_url`, `lan_url` cho `0.0.0.0`, `::`, `::1` và `--host` tùy chỉnh.
+- **Sửa vòng lặp ONVIF PullPoint & Vòng đời Camera** (`src/modules/cameras/{onvif_event_listener.rs,camera_service.rs,ptz_service.rs}`): Bổ sung exponential backoff (`1s..300s`) và kiểm tra SOAP Fault khi `PullMessages`/`Renew` lỗi tức thì, dọn sạch toàn bộ map trạng thái camera trong `AppState` khi xóa, kiểm tra khớp loại luồng `sub_media_hubs` và viết lại `media_xaddr` qua `rewrite_uri_host`.
+- **Tối ưu Ghi hình Micro-fMP4, SQLite & Streaming 1-ra-N (`1 CPU / 1 GB RAM`)**:
+  - Khắc phục chia tách phân đoạn giả và chèn khoảng lặng G.711 quá mức khi đồng hồ RTP audio nhảy nhịp (`micro_fmp4_writer.rs`), lưu đệm kiểm tra sức khỏe ổ đĩa theo TTL `10s` kết hợp kiểm tra tức thì `st_dev` khi rút ổ, và tạm dừng an toàn `safety_paused` không panic khi gặp `ENOSPC`/`EROFS`.
+  - Gom batch xóa phân đoạn trong `fifo_pruner.rs` (1 giao dịch SQLite mỗi lô), cấu hình `wal_autocheckpoint = 500` + `journal_size_limit = 4 MiB` (`sqlite_pool.rs`), thoát pipe deadlock `stderr` trên `ffmpeg_fallback_ingest.rs`, đồng bộ hóa 1 follower duy nhất trong `ll_hls_service.rs`, loại bỏ trùng gói biên nối trên MSE / `live.mp4` / LL-HLS, bỏ polling Luma khi camera offline/lỗi và đưa xử lý JPEG privacy mask / ghi `runtime-health.json` sang `spawn_blocking`.
+- **Giao diện Web SPA & Trải nghiệm Di động (`web/src/**`)**:
+  - Sửa rò rỉ WebRTC/MSE/WebAudio/WebSocket và xóa sạch bộ nhớ đệm phiên khi đăng xuất; bổ sung trạng thái loading, empty-state CTA và banner lỗi kèm nút Thử lại trên toàn bộ 13 trang và hộp thoại; chuẩn hóa `Escape`/ARIA/`max-h-[90dvh]` trên toàn bộ modal; tối ưu phản hồi `375px` mobile và tách tải lười (`LazyView`) cho các modal nặng (giảm tới `70,7%` kích thước gói `.gz` trang Cameras).
+- **Sửa lỗi Sidecar AI Plugin (`plugins/swatch-ai-plugin/server.py`)**: Làm sạch header `Content-Type`, trả `413` khi vượt 16 MiB, kiểm tra `min_confidence` hữu hạn và giải phóng khóa trước khi sleep.
+
+---
+
+## [1.0.1] - 2026-12-06
+
+### Added
 - `src/utils/ssrf_guard.rs`, `src/modules/discovery/*`, `src/cli/cli_doctor_checks.rs`: Hỗ trợ đầy đủ hostname chứa dấu gạch ngang và Tailscale `4via6` (VD: `192-168-1-61-via-1`, `*.ts.net`, `*.local`) trong quét mạng, dò ONVIF Tầng 2, dò RTSP 26 hãng Tầng 3 và `swatch doctor`; mở dải CGNAT (`100.64.0.0/10`) và IPv6 ULA (`fc00::/7`) kèm hậu kiểm DNS chống SSRF/IP công cộng; bảo toàn hostname gốc khi camera sau router NAT/`4via6` trả về IP nội bộ trên `GetStreamUri` / `GetSnapshotUri`.
-- `web/src/pages/EventsPage.jsx`: Ẩn nút `Đẩy lại Cloud` hiện sai trên các sự kiện không bật đồng bộ đám mây (chỉ hiển thị khi trạng thái là `failed`).
+- `web/src/utils/targetClassifier.js`, `web/src/components/{CameraWizardStep1Scan.jsx,CameraOnboardingWizard.jsx,CameraEditModal.jsx,ConfirmActionModal.jsx}`: Ô nhập thông minh 1 chạm tự phân loại địa chỉ/dải IP/hostname/link `rtsp://`; thu gọn biểu mẫu chỉnh sửa camera thành 2 lớp kèm nút `Dò lại tự động` qua `PUT /api/v1/cameras/:id`; hộp thoại xác nhận trước mọi thao tác xóa quản trị.
 
 ### Changed
-- `web/src/pages/LiveViewPage.jsx`, `web/src/pages/SettingsPage.jsx`, `web/src/components/CameraWizardAdvancedFields.jsx`, `src/modules/system/system_controller.rs`: Tự động ẩn hoàn toàn cụm `WebRTC (Siêu trễ thấp)`, dòng nhắc `go2rtc` và cấu hình NAT/UDP WebRTC khi chưa kích hoạt `go2rtc`; bổ sung cờ `ffmpeg_available` và `offsite_s3_enabled` để ẩn các bộ thu luồng phụ trợ chưa cài đặt.
-- `web/src/utils/targetClassifier.js`, `web/src/components/CameraWizardStep1Scan.jsx`, `web/src/components/CameraOnboardingWizard.jsx`, `web/src/components/CameraEditModal.jsx`, `src/modules/cameras/camera_service.rs`: Ô nhập thông minh 1 chạm tự phân loại địa chỉ/dải IP/hostname/link `rtsp://`; thu gọn biểu mẫu chỉnh sửa camera thành 2 lớp kèm nút `Dò lại tự động` cập nhật địa chỉ/cổng/luồng qua `PUT /api/v1/cameras/:id`.
-- `web/src/components/ConfirmActionModal.jsx`, `web/src/pages/*`, `web/src/locales/{vi,en}.js`: Tự chọn lưới `1x1`/`2x2`/`3x3` ở Live View, thẻ CTA thêm camera đầu tiên khi trống, lối tắt 1 chạm Xem trực tiếp / Xem lại, tua nhanh `-10s`/`+10s`/`Sự kiện tiếp theo` ở Playback, hộp thoại xác nhận trước mọi thao tác xóa quản trị và chuẩn hóa 100% nhãn/toast song ngữ `VI/EN` (xóa khóa chết `whepExperimentalNotice`).
-- `Cargo.toml`, `web/package.json`, `README.md`, `SECURITY.md`, `.gitignore`, `tests/ga_signed_updater_and_rollback_test.rs`: Nâng phiên bản lên `1.0.1`, tinh gọn bảng phiên bản hỗ trợ trong `SECURITY.md`, đưa các tệp/thư mục quy trình nội bộ vào `.gitignore` và đồng bộ bài kiểm thử đóng gói theo 4 tài liệu gốc công khai.
+- `web/src/pages/LiveViewPage.jsx`, `web/src/pages/PlaybackPage.jsx`, `web/src/pages/SettingsPage.jsx`, `src/modules/system/system_controller.rs`: Tự động ẩn cụm `WebRTC (Siêu trễ thấp)` và cấu hình NAT/UDP khi chưa kích hoạt `go2rtc` cùng các cờ `ffmpeg_available` / `offsite_s3_enabled`; chọn lưới `1x1`/`2x2`/`3x3` ở Live View, thẻ CTA thêm camera đầu tiên, lối tắt Xem trực tiếp / Xem lại, tua nhanh `-10s`/`+10s`/`Sự kiện tiếp theo` ở Playback.
+- `Cargo.toml`, `web/package.json`, `README.md`, `SECURITY.md`, `.gitignore`, `tests/ga_signed_updater_and_rollback_test.rs`: Nâng phiên bản lên `1.0.1`, tinh gọn bảng phiên bản hỗ trợ trong `SECURITY.md`, đưa các tệp/thư mục quy trình nội bộ vào `.gitignore`.
+
+---
 
 ## [1.0.0] - 2026-12-06
 

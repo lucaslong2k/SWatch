@@ -8,7 +8,9 @@ use crate::utils::path_remover::remove_path_if_exists;
 use super::cli_exit_codes::CliError;
 use super::cli_json_output::render_json;
 use super::install_binary_installer::BinaryInstaller;
-use super::install_manifest::{InstallManifest, resolve_lifecycle_data_dir, resolve_lifecycle_root};
+use super::install_manifest::{
+    InstallManifest, resolve_lifecycle_data_dir, resolve_lifecycle_root,
+};
 use super::install_service_unit_writer::{APPLY_PATH_UNIT_NAME, SERVICE_UNIT_NAME, ServiceUnitSet};
 use super::install_system_account::SystemAccount;
 use super::install_undo_stack::UndoStack;
@@ -65,7 +67,8 @@ impl<'a> RepairRun<'a> {
                 .clone();
             let needed = fs::read_to_string(&target).map_or(true, |current| current != content);
             if needed && !self.dry_run {
-                self.undo.write_file(&target, content.as_bytes(), UNIT_FILE_MODE)?;
+                self.undo
+                    .write_file(&target, content.as_bytes(), UNIT_FILE_MODE)?;
             }
             any |= needed;
             self.record(format!("đơn vị {name}"), needed);
@@ -124,7 +127,10 @@ impl<'a> RepairRun<'a> {
         let binary = &self.manifest.paths.binary_path;
         if !binary.exists() {
             self.items.push(RepairItem {
-                item: format!("tệp thực thi {} (thiếu — chạy `sudo swatch install`)", binary.display()),
+                item: format!(
+                    "tệp thực thi {} (thiếu — chạy `sudo swatch install`)",
+                    binary.display()
+                ),
                 status: "missing",
             });
         }
@@ -162,7 +168,9 @@ fn render_text(report: &RepairReport) -> String {
         .map(|i| vec![i.item.clone(), i.status.to_string()])
         .collect();
     let mut out = if report.dry_run {
-        String::from("[dry-run] Kế hoạch sửa chữa SWatch — không có thay đổi nào được ghi vào hệ thống:\n")
+        String::from(
+            "[dry-run] Kế hoạch sửa chữa SWatch — không có thay đổi nào được ghi vào hệ thống:\n",
+        )
     } else {
         String::from("Kết quả sửa chữa SWatch:\n")
     };

@@ -6,8 +6,7 @@ use futures_util::Stream;
 
 use crate::utils::api_response::AppError;
 
-pub type BoxedByteStream =
-    Pin<Box<dyn Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send>>;
+pub type BoxedByteStream = Pin<Box<dyn Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send>>;
 
 #[derive(Debug, Clone)]
 pub struct EncodedFragment {
@@ -40,7 +39,10 @@ pub struct RecoveredSegment {
 
 #[async_trait]
 pub trait StorageVolumeProvider: Send + Sync {
-    async fn append_fragment(&mut self, frag: &EncodedFragment) -> Result<FragmentLocation, AppError>;
+    async fn append_fragment(
+        &mut self,
+        frag: &EncodedFragment,
+    ) -> Result<FragmentLocation, AppError>;
     async fn finalize_segment(&mut self, meta: SegmentFinalizeMeta) -> Result<(), AppError>;
     async fn recover_orphan(&self, path: &Path) -> Result<Option<RecoveredSegment>, AppError>;
     async fn open_byte_range(

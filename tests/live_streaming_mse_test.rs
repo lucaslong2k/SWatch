@@ -68,7 +68,11 @@ fn g711_firewall_strips_pcma_from_mse_fmp4_while_keeping_aac() {
     let mut muxer = Fmp4LiveMuxer::new(h265_pcma.clone());
     assert!(!muxer.include_audio());
     let init = muxer.init_segment();
-    assert!(!init.windows(4).any(|w| w == b"soun" || w == b"alaw" || w == b"ulaw"));
+    assert!(
+        !init
+            .windows(4)
+            .any(|w| w == b"soun" || w == b"alaw" || w == b"ulaw")
+    );
     assert!(init.windows(4).any(|w| w == b"vide"));
 
     let h265_pcma_arc = Arc::new(h265_pcma.clone());
@@ -111,7 +115,9 @@ fn g711_firewall_strips_pcma_from_mse_fmp4_while_keeping_aac() {
 
     assert!(muxer.push_packet_low_latency(&v1, 2).is_none());
     assert!(muxer.push_packet_low_latency(&a1, 2).is_none());
-    let (frag, dur) = muxer.push_packet_low_latency(&v2, 2).expect("fragment emitted");
+    let (frag, dur) = muxer
+        .push_packet_low_latency(&v2, 2)
+        .expect("fragment emitted");
     assert!(dur > 0.05);
     assert!(frag.windows(4).any(|w| w == b"moof"));
     assert!(frag.windows(4).any(|w| w == b"mdat"));
@@ -308,7 +314,8 @@ async fn live_stream_endpoints_enforce_per_camera_rbac_and_query_token_auth() {
                 .header("authorization", format!("Bearer {admin_tok}"))
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    json!({ "scope_path_prefix": format!("/api/v1/streams/{cam_id}/") }).to_string(),
+                    json!({ "scope_path_prefix": format!("/api/v1/streams/{cam_id}/") })
+                        .to_string(),
                 ))
                 .unwrap(),
         )

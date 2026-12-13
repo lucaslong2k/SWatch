@@ -91,7 +91,10 @@ pub fn check_disk_headroom_for_update(
 }
 
 pub fn is_major_upgrade(current_version: &str, target_version: &str) -> bool {
-    match (parse_semver3(current_version), parse_semver3(target_version)) {
+    match (
+        parse_semver3(current_version),
+        parse_semver3(target_version),
+    ) {
         (Some(cur), Some(target)) => target.0 > cur.0,
         _ => false,
     }
@@ -141,16 +144,21 @@ pub async fn evaluate_apply_gate(
             first_deferred_at_ms,
             next_retry_at_ms,
         },
-        DeferDecision::ForceBypassAfter24h { elapsed_ms } => ApplyGateVerdict::AllowBypassAfter24h {
-            reason: format!(
-                "Vượt trần hoãn 24 giờ ({} phút), buộc áp dụng bản vá dù bận: {busy_reason}",
-                elapsed_ms / 60_000
-            ),
-        },
+        DeferDecision::ForceBypassAfter24h { elapsed_ms } => {
+            ApplyGateVerdict::AllowBypassAfter24h {
+                reason: format!(
+                    "Vượt trần hoãn 24 giờ ({} phút), buộc áp dụng bản vá dù bận: {busy_reason}",
+                    elapsed_ms / 60_000
+                ),
+            }
+        }
     }
 }
 
-pub fn ensure_staged_inside_dir(data_dir: &Path, candidate: &Path) -> Result<std::path::PathBuf, AppError> {
+pub fn ensure_staged_inside_dir(
+    data_dir: &Path,
+    candidate: &Path,
+) -> Result<std::path::PathBuf, AppError> {
     let staged_root = super::update_state_store::staged_dir(data_dir);
     let canonical_root = std::fs::canonicalize(&staged_root).map_err(|e| {
         AppError::BadRequest(format!(
@@ -158,6 +166,18 @@ pub fn ensure_staged_inside_dir(data_dir: &Path, candidate: &Path) -> Result<std
             staged_root.display()
         ))
     })?;
+    let sym_meta = std::fs::symlink_metadata(candidate).map_err(|e| {
+        AppError::BadRequest(format!(
+            "Không tìm thấy tệp cập nhật staged {}: {e}",
+            candidate.display()
+        ))
+    })?;
+    if sym_meta.file_type().is_symlink() {
+        return Err(AppError::Forbidden(
+            "Từ chối áp dụng: tệp cập nhật staged không được là liên kết tượng trưng (symlink)"
+                .into(),
+        ));
+    }
     let canonical_bin = std::fs::canonicalize(candidate).map_err(|e| {
         AppError::BadRequest(format!(
             "Không tìm thấy tệp cập nhật staged {}: {e}",

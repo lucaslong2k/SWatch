@@ -61,10 +61,7 @@ pub struct StreamCodecInfo {
 
 impl StreamCodecInfo {
     /// Builds `StreamCodecInfo` directly from `retina` video and optional audio parameters.
-    pub fn from_retina(
-        video: &VideoParameters,
-        audio: Option<(&str, &AudioParameters)>,
-    ) -> Self {
+    pub fn from_retina(video: &VideoParameters, audio: Option<(&str, &AudioParameters)>) -> Self {
         let (width, height) = video.pixel_dimensions();
         let fps = video
             .frame_rate()

@@ -47,9 +47,19 @@ export function connectEventsSocket(onEvent, onStatusChange) {
 
   return () => {
     closed = true;
-    if (retryTimer) clearTimeout(retryTimer);
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
     try {
-      ws?.close();
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        ws.close();
+        ws = null;
+      }
     } catch {
     }
   };

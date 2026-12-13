@@ -175,8 +175,10 @@ pub async fn handle_download_segment(
     })?;
 
     let (camera_id, rel_path, mount_path) = row;
-    let can_play = authorize_camera_action(&state.pool, &user, camera_id, CameraAction::ViewPlayback).is_ok();
-    let can_export = authorize_camera_action(&state.pool, &user, camera_id, CameraAction::Export).is_ok();
+    let can_play =
+        authorize_camera_action(&state.pool, &user, camera_id, CameraAction::ViewPlayback).is_ok();
+    let can_export =
+        authorize_camera_action(&state.pool, &user, camera_id, CameraAction::Export).is_ok();
     if !can_play && !can_export {
         return Err(AppError::Forbidden(
             "Không có quyền tải phân đoạn ghi hình của camera này".into(),
@@ -285,7 +287,11 @@ pub async fn handle_pin_segment(
         Some(user.user_id),
         user.username,
         "recording",
-        if req.is_pinned { "segment_pinned" } else { "segment_unpinned" },
+        if req.is_pinned {
+            "segment_pinned"
+        } else {
+            "segment_unpinned"
+        },
         Some(seg_id.to_string()),
         user.client_ip,
         json!({}),
@@ -322,7 +328,10 @@ pub async fn handle_delete_segment(
     state
         .writer
         .exec_immediate(move |conn| {
-            conn.execute("DELETE FROM recording_segments WHERE id = ?1", params![seg_id])?;
+            conn.execute(
+                "DELETE FROM recording_segments WHERE id = ?1",
+                params![seg_id],
+            )?;
             Ok(())
         })
         .await?;

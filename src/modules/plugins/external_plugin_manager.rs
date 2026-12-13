@@ -22,7 +22,9 @@ use crate::utils::polygon_math::{NormPoint, point_in_polygon};
 use crate::utils::time_formatter::unix_now_ms;
 
 use super::codeproject_ai_adapter::CodeProjectAiAdapter;
-use super::plugin_store::{PluginRowDecrypted, list_enabled_plugins_decrypted, update_plugin_runtime_status};
+use super::plugin_store::{
+    PluginRowDecrypted, list_enabled_plugins_decrypted, update_plugin_runtime_status,
+};
 
 pub const CIRCUIT_BREAKER_FAIL_THRESHOLD: u32 = 5;
 pub const CIRCUIT_OPEN_DURATION_MS: i64 = 30_000;
@@ -218,12 +220,14 @@ impl ExternalPluginManager {
         if let Some(until) = reopen_at_ms {
             update_plugin_runtime_status(state, plugin.id, "circuit_open", Some(err_msg)).await;
             if opened_now {
-                state.event_bus.publish(crate::events::system_event::SystemEvent::PluginCircuitOpened {
-                    plugin_id: plugin.id,
-                    plugin_name: plugin.name.clone(),
-                    last_error: err_msg.chars().take(240).collect(),
-                    reopen_at_ms: until,
-                });
+                state.event_bus.publish(
+                    crate::events::system_event::SystemEvent::PluginCircuitOpened {
+                        plugin_id: plugin.id,
+                        plugin_name: plugin.name.clone(),
+                        last_error: err_msg.chars().take(240).collect(),
+                        reopen_at_ms: until,
+                    },
+                );
             }
         } else {
             update_plugin_runtime_status(state, plugin.id, "error", Some(err_msg)).await;
@@ -303,7 +307,12 @@ fn parse_string_list(val: &serde_json::Value) -> Vec<String> {
     val.as_array()
         .map(|arr| {
             arr.iter()
-                .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))
+                .filter_map(|v| {
+                    v.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -516,54 +525,61 @@ async fn persist_ai_detection_event(
     let thumb_c = rel_thumb.clone();
     let bbox_c = bbox_json.clone();
 
-    let event_id = state.writer.exec_blocking(move |conn| {
-        conn.execute(
-            "INSERT INTO events(\
-             event_uuid, camera_id, segment_id, event_type, label, confidence, zone_id, \
-             start_time_ms, end_time_ms, thumbnail_path, bbox_json, metadata_json, \
-             offsite_sync_status, created_at) \
-             VALUES(?1, ?2, ?3, 'ai_object', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'none', ?7)",
-            params![
-                uuid_c,
-                camera_id,
-                segment_id,
-                label_c,
-                conf,
-                zone_id,
-                now_ms,
-                trigger_until_ms,
-                thumb_c,
-                bbox_c,
-                meta_json
-            ],
-        )?;
-        let eid = conn.last_insert_rowid();
-        if let Some(sid) = segment_id {
+    let writer = state.writer.clone();
+    let event_id = tokio::task::spawn_blocking(move || {
+        writer.exec_blocking(move |conn| {
             conn.execute(
-                "UPDATE recording_segments SET has_events = 1, max_event_severity = MAX(max_event_severity, 3) WHERE id = ?1",
-                params![sid],
+                "INSERT INTO events(\
+                 event_uuid, camera_id, segment_id, event_type, label, confidence, zone_id, \
+                 start_time_ms, end_time_ms, thumbnail_path, bbox_json, metadata_json, \
+                 offsite_sync_status, created_at) \
+                 VALUES(?1, ?2, ?3, 'ai_object', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'none', ?7)",
+                params![
+                    uuid_c,
+                    camera_id,
+                    segment_id,
+                    label_c,
+                    conf,
+                    zone_id,
+                    now_ms,
+                    trigger_until_ms,
+                    thumb_c,
+                    bbox_c,
+                    meta_json
+                ],
             )?;
-        }
-        Ok(eid)
-    })?;
+            let eid = conn.last_insert_rowid();
+            if let Some(sid) = segment_id {
+                conn.execute(
+                    "UPDATE recording_segments SET has_events = 1, max_event_severity = MAX(max_event_severity, 3) WHERE id = ?1",
+                    params![sid],
+                )?;
+            }
+            Ok(eid)
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Lỗi tác vụ ghi CSDL: {e}")))??;
 
-    state.event_bus.publish(crate::events::system_event::SystemEvent::CameraEvent {
-        event_uuid,
-        camera_id,
-        segment_id,
-        event_type: "ai_object".to_string(),
-        label: primary.label.clone(),
-        confidence: conf,
-        start_time_ms: now_ms,
-    });
+    state
+        .event_bus
+        .publish(crate::events::system_event::SystemEvent::CameraEvent {
+            event_uuid,
+            camera_id,
+            segment_id,
+            event_type: "ai_object".to_string(),
+            label: primary.label.clone(),
+            confidence: conf,
+            start_time_ms: now_ms,
+        });
 
     if record_mode == "events_only" {
-        state
-            .event_bus
-            .publish(crate::events::system_event::SystemEvent::CameraRecordingTriggered {
+        state.event_bus.publish(
+            crate::events::system_event::SystemEvent::CameraRecordingTriggered {
                 camera_id,
                 active_until_ms: trigger_until_ms,
-            });
+            },
+        );
     }
 
     Ok(event_id)

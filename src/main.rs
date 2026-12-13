@@ -13,10 +13,12 @@ use swatch::cli::cli_privilege::ensure_linux_root_privilege;
 use swatch::cli::cli_runner::{
     bind_listener_with_fallback, parse_cli_invocation, sync_sqlite_ownership_to_dir,
 };
+use swatch::cli::cli_runtime_listener::{
+    RuntimeListener, format_listener_urls, remove_runtime_listener, write_runtime_listener_atomic,
+};
 use swatch::cli::install_manifest::InstallManifest;
 use swatch::cli::rotating_log_writer::RotatingFileMakeWriter;
 use swatch::cli::single_instance_guard::acquire_daemon_lock;
-use swatch::utils::systemd_notify::{notify_ready, notify_stopping};
 use swatch::config::admin_init_mode::AdminInitMode;
 use swatch::config::app_config::{bootstrap_system_with_mode, read_system_settings};
 use swatch::config::hardware_profile::HardwareProfile;
@@ -27,6 +29,7 @@ use swatch::modules::storage::startup_crash_recovery::run_startup_crash_recovery
 use swatch::modules::system::updater_service::{
     UPDATE_PENDING_MARKER, complete_post_update_verification, wait_for_pid_exit,
 };
+use swatch::utils::systemd_notify::{notify_ready, notify_stopping};
 use swatch::{build_router, start_background_services};
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
@@ -68,7 +71,9 @@ fn write_stdout(text: &str) {
         return;
     }
     let mut stdout = std::io::stdout();
-    let _ = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush());
+    let _ = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush());
 }
 
 fn run_cli_command(inv: &CliInvocation) -> ! {
@@ -256,20 +261,33 @@ async fn run_server(
     let bind_addr = listener
         .local_addr()
         .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], actual_port)));
+    let bound_host = bind_addr.ip().to_string();
+    let rt_listener = RuntimeListener {
+        bind_addr: bind_addr.to_string(),
+        host: bound_host.clone(),
+        port: actual_port,
+        pid: std::process::id(),
+        updated_at_ms: swatch::utils::time_formatter::unix_now_ms(),
+    };
+    if let Err(err) = write_runtime_listener_atomic(&data_dir, &rt_listener) {
+        tracing::warn!("Không ghi được runtime-listener.json: {err}");
+    }
     complete_post_update_verification(&data_dir, None);
-    let local_url = format!("http://127.0.0.1:{actual_port}");
+    let (local_url, _) = format_listener_urls(&bound_host, actual_port, &bound_host);
     println!("SWatch NVR đang chạy tại: {local_url} (bind={bind_addr})");
     tracing::info!("SWatch NVR listening on http://{bind_addr}");
     notify_ready(actual_port);
 
     let shutdown_notify = state.shutdown_notify.clone();
 
-    axum::serve(
+    let serve_res = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown_signal(shutdown_notify))
-    .await?;
+    .await;
+    remove_runtime_listener(&data_dir);
+    serve_res?;
     notify_stopping();
 
     sync_handle.abort();

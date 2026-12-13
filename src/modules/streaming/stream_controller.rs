@@ -118,12 +118,18 @@ pub async fn handle_hls_media_segment(
         || segment_name.contains('/')
         || segment_name.contains("..")
     {
-        return Err(AppError::BadRequest("Tên phân đoạn HLS không hợp lệ".into()));
+        return Err(AppError::BadRequest(
+            "Tên phân đoạn HLS không hợp lệ".into(),
+        ));
     }
     let stream_req = query.stream.as_deref().unwrap_or("main");
     let (buf, _) = get_or_start_hls_buffer(&state, camera_id, stream_req).await?;
     let bytes = read_hls_segment(&buf, &segment_name)?;
-    Ok(binary_response(bytes.to_vec(), "video/iso.segment", "no-store"))
+    Ok(binary_response(
+        bytes.to_vec(),
+        "video/iso.segment",
+        "no-store",
+    ))
 }
 
 pub async fn handle_camera_snapshot(

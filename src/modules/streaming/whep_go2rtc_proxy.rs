@@ -214,11 +214,7 @@ pub async fn handle_whep_delete(
     let removed = state.whep_sessions.lock().await.remove(&session_id);
     if let Some(entry) = removed {
         if entry.camera_id != camera_id {
-            state
-                .whep_sessions
-                .lock()
-                .await
-                .insert(session_id, entry);
+            state.whep_sessions.lock().await.insert(session_id, entry);
             return Err(AppError::Forbidden(
                 "Phiên WHEP không thuộc camera được yêu cầu".into(),
             ));

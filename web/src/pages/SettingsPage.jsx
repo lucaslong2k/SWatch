@@ -25,6 +25,9 @@ import {
 export function SettingsPage() {
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [proxiesText, setProxiesText] = useState('');
   const [prerecordSecs, setPrerecordSecs] = useState(6);
   const [ramLimitPct, setRamLimitPct] = useState(15);
@@ -45,12 +48,14 @@ export function SettingsPage() {
     }
   }, []);
 
-  useEffect(() => {
+  const loadSettings = () => {
     if (!isAdmin) {
       setLoading(false);
-      return undefined;
+      return () => {};
     }
     let active = true;
+    setLoading(true);
+    setLoadError('');
     apiRequest('/api/v1/settings')
       .then((s) => {
         if (!active || !s) return;
@@ -63,7 +68,10 @@ export function SettingsPage() {
         setWebrtcUdpPortRange(s.webrtc_udp_port_range || '50000-50100');
       })
       .catch((err) => {
-        if (active) pushToast(err.message, 'error');
+        if (active) {
+          setLoadError(err.message);
+          pushToast(err.message, 'error');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -75,6 +83,10 @@ export function SettingsPage() {
     return () => {
       active = false;
     };
+  };
+
+  useEffect(() => {
+    return loadSettings();
   }, [isAdmin]);
 
   const upd = updateStatus.value;
@@ -93,6 +105,7 @@ export function SettingsPage() {
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    setSavingSettings(true);
     try {
       const list = proxiesText
         .split('\n')
@@ -114,6 +127,8 @@ export function SettingsPage() {
       pushToast(t.value('settingsSavedToast'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -163,6 +178,7 @@ export function SettingsPage() {
 
   const handleSaveUpdateSettings = async (e) => {
     e.preventDefault();
+    setSavingPolicy(true);
     try {
       const checkTimes = updCheckTimesText
         .split(/[\s,;]+/)
@@ -179,6 +195,8 @@ export function SettingsPage() {
       pushToast(t.value('updatePolicySavedToast'), 'info');
     } catch (err) {
       pushToast(err.message, 'error');
+    } finally {
+      setSavingPolicy(false);
     }
   };
 
@@ -206,6 +224,22 @@ export function SettingsPage() {
           </button>
         )}
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadSettings}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t.value('retryBtn')}
+          </button>
+        </div>
+      )}
 
       {loading && !settings && (
         <div class="p-6 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] text-xs text-slate-500">
@@ -343,7 +377,8 @@ export function SettingsPage() {
           </div>
           <button
             type="submit"
-            class="h-9 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 cursor-pointer"
+            disabled={savingSettings}
+            class="h-9 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-60 cursor-pointer"
           >
             {t.value('saveSettings')}
           </button>
@@ -511,7 +546,8 @@ export function SettingsPage() {
 
           <button
             type="submit"
-            class="h-9 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 cursor-pointer"
+            disabled={savingPolicy}
+            class="h-9 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-60 cursor-pointer"
           >
             {t.value('updateSavePolicyBtn')}
           </button>

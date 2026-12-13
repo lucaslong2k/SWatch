@@ -40,6 +40,7 @@ function inferVolumeName(pathStr) {
 export function StoragePage() {
   const isAdmin = authUser.value?.user?.role === 'admin';
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [modalVol, setModalVol] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState('');
@@ -59,13 +60,34 @@ export function StoragePage() {
 
   const loadVolumes = async () => {
     setLoading(true);
-    await refreshStorageVolumes();
-    setLoading(false);
+    setLoadError('');
+    try {
+      await refreshStorageVolumes({ throwOnError: true, silent: true });
+    } catch (err) {
+      setLoadError(err.message);
+      pushToast(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadVolumes();
   }, []);
+
+  useEffect(() => {
+    if (!defaultConfirmVol && !modalVol) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (defaultConfirmVol && !settingDefault) {
+        setDefaultConfirmVol(null);
+      } else if (modalVol && !saving) {
+        setModalVol(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [defaultConfirmVol, modalVol, settingDefault, saving]);
 
   const openCreate = () => {
     setForm(EMPTY_FORM);
@@ -274,8 +296,46 @@ export function StoragePage() {
         </div>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadVolumes}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t.value('retryBtn')}
+          </button>
+        </div>
+      )}
+
       {loading && volumes.length === 0 ? (
         <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
+      ) : volumes.length === 0 ? (
+        <div class="p-8 sm:p-10 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a15] text-center space-y-3">
+          <div class="w-11 h-11 mx-auto rounded-2xl bg-brand-500/10 text-brand-600 dark:text-brand-400 flex items-center justify-center">
+            <HardDrive class="w-5 h-5" />
+          </div>
+          <div class="space-y-1 max-w-md mx-auto">
+            <h2 class="text-sm font-bold text-slate-900 dark:text-white">{t.value('noStorageVolumes')}</h2>
+            {isAdmin && (
+              <p class="text-xs text-slate-500 dark:text-slate-400">{t.value('addFirstVolumeDesc')}</p>
+            )}
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openCreate}
+              class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 cursor-pointer"
+            >
+              <Plus class="w-4 h-4" />
+              <span>{t.value('addVolume')}</span>
+            </button>
+          )}
+        </div>
       ) : (
         <div class="space-y-4">
           {volumes.map((vol) => (
@@ -355,22 +415,38 @@ export function StoragePage() {
       )}
 
       {defaultConfirmVol && (
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div class="w-full max-w-md rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden">
-            <div class="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-              <h3 class="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+        <div
+          class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => {
+            if (!settingDefault) setDefaultConfirmVol(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="storage-default-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            class="w-full max-w-md max-h-[90dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden"
+          >
+            <div class="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+              <h3
+                id="storage-default-modal-title"
+                class="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2"
+              >
                 <Star class="w-4 h-4 text-emerald-500" />
                 <span>{t.value('setDefaultConfirmTitle')}</span>
               </h3>
               <button
                 type="button"
+                disabled={settingDefault}
+                aria-label={t.value('close')}
                 onClick={() => setDefaultConfirmVol(null)}
-                class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-50 cursor-pointer"
               >
                 <X class="w-4 h-4" />
               </button>
             </div>
-            <div class="p-5 space-y-4 text-xs">
+            <div class="p-5 overflow-y-auto space-y-4 text-xs">
               {defaultGrantCommand ? (
                 <StorageGrantBox command={defaultGrantCommand} message={defaultError} />
               ) : (
@@ -425,16 +501,29 @@ export function StoragePage() {
       )}
 
       {modalVol && (
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div class="w-full max-w-xl max-h-[90dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden">
+        <div
+          class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => {
+            if (!saving) setModalVol(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="storage-volume-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            class="w-full max-w-xl max-h-[90dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden"
+          >
             <div class="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-              <h3 class="font-bold text-sm text-slate-900 dark:text-white truncate">
+              <h3 id="storage-volume-modal-title" class="font-bold text-sm text-slate-900 dark:text-white truncate">
                 {modalVol === 'new' ? t.value('addVolume') : `${t.value('editVolumeBtn')}: ${modalVol.name}`}
               </h3>
               <button
                 type="button"
+                disabled={saving}
+                aria-label={t.value('close')}
                 onClick={() => setModalVol(null)}
-                class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-50 cursor-pointer"
               >
                 <X class="w-4 h-4" />
               </button>

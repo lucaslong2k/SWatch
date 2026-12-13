@@ -52,6 +52,7 @@ pub struct AppState {
     pub trusted_proxies: Arc<RwLock<Vec<IpNet>>>,
     pub media_hubs: MediaHubMap,
     pub sub_media_hubs: MediaHubMap,
+    pub sub_media_hub_kinds: Arc<std::sync::Mutex<HashMap<i64, String>>>,
     pub sub_hub_locks: Arc<Mutex<HashMap<i64, Arc<Mutex<()>>>>>,
     pub sub_coords: Arc<std::sync::Mutex<HashMap<i64, Arc<SubStreamCoord>>>>,
     pub onvif_event_workers: Arc<Mutex<HashMap<i64, JoinHandle<()>>>>,
@@ -109,6 +110,7 @@ impl AppState {
             trusted_proxies: Arc::new(RwLock::new(proxies)),
             media_hubs: Arc::new(Mutex::new(HashMap::new())),
             sub_media_hubs: Arc::new(Mutex::new(HashMap::new())),
+            sub_media_hub_kinds: Arc::new(std::sync::Mutex::new(HashMap::new())),
             sub_hub_locks: Arc::new(Mutex::new(HashMap::new())),
             sub_coords: Arc::new(std::sync::Mutex::new(HashMap::new())),
             onvif_event_workers: Arc::new(Mutex::new(HashMap::new())),
@@ -140,10 +142,7 @@ impl AppState {
     }
 
     pub fn sub_coord(&self, camera_id: i64) -> Arc<SubStreamCoord> {
-        let mut map = self
-            .sub_coords
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut map = self.sub_coords.lock().unwrap_or_else(|e| e.into_inner());
         map.entry(camera_id)
             .or_insert_with(|| Arc::new(SubStreamCoord::default()))
             .clone()

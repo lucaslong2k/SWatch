@@ -49,7 +49,10 @@ mod tests {
     fn with_test_key<T>(f: impl FnOnce() -> T) -> T {
         let pubkey = derive_public_key_hex(SEED).unwrap();
         unsafe {
-            std::env::set_var(crate::utils::ed25519_verifier::TEST_TRUSTED_PUBKEYS_ENV, pubkey);
+            std::env::set_var(
+                crate::utils::ed25519_verifier::TEST_TRUSTED_PUBKEYS_ENV,
+                pubkey,
+            );
         }
         f()
     }

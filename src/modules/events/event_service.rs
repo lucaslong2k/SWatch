@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
 use crate::middlewares::audit_logger::log_audit_event;
@@ -99,28 +99,51 @@ pub async fn list_events(
 
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let cam_filter = query.camera_id;
-    let type_filter = query.event_type.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string);
-    let label_filter = query.label.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string);
+    let type_filter = query
+        .event_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let label_filter = query
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
     let sev_filter = query.severity.clone();
     let from_ms = query.from;
     let to_ms = query.to;
 
     state.pool.read(move |conn| {
-        let mut stmt = conn.prepare(
+        let mut where_parts = vec![
+            "(?1 IS NULL OR e.camera_id = ?1)".to_string(),
+            "(?2 IS NULL OR e.start_time_ms >= ?2)".to_string(),
+            "(?3 IS NULL OR e.start_time_ms <= ?3)".to_string(),
+            "(?4 IS NULL OR e.event_type = ?4 OR LOWER(e.label) = LOWER(?4))".to_string(),
+            "(?5 IS NULL OR LOWER(e.label) = LOWER(?5))".to_string(),
+        ];
+        if let Some(ref ids) = allowed {
+            let joined = ids
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            where_parts.push(format!("e.camera_id IN ({joined})"));
+        }
+        let sql = format!(
             "SELECT e.id, e.event_uuid, e.camera_id, COALESCE(c.name, ''), e.segment_id, \
              e.event_type, e.label, e.confidence, e.zone_id, e.start_time_ms, e.end_time_ms, \
              e.thumbnail_path, e.bbox_json, e.offsite_sync_status, e.offsite_object_key, \
              e.metadata_json, e.is_pinned, e.created_at \
              FROM events e \
              LEFT JOIN cameras c ON c.id = e.camera_id \
-             WHERE (?1 IS NULL OR e.camera_id = ?1) \
-               AND (?2 IS NULL OR e.start_time_ms >= ?2) \
-               AND (?3 IS NULL OR e.start_time_ms <= ?3) \
-               AND (?4 IS NULL OR e.event_type = ?4 OR LOWER(e.label) = LOWER(?4)) \
-               AND (?5 IS NULL OR LOWER(e.label) = LOWER(?5)) \
+             WHERE {} \
              ORDER BY e.start_time_ms DESC, e.id DESC \
              LIMIT ?6",
-        )?;
+            where_parts.join(" AND ")
+        );
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
             .query_map(
                 params![cam_filter, from_ms, to_ms, type_filter, label_filter, limit],
@@ -159,11 +182,6 @@ pub async fn list_events(
         let filtered: Vec<EventDto> = rows
             .into_iter()
             .filter(|ev| {
-                if let Some(ref ids) = allowed
-                    && !ids.contains(&ev.camera_id)
-                {
-                    return false;
-                }
                 if let Some(ref want_sev) = sev_filter
                     && !want_sev.is_empty()
                     && ev.severity != *want_sev
@@ -188,13 +206,21 @@ pub async fn pin_event_segment(
         conn.query_row(
             "SELECT camera_id, segment_id, start_time_ms FROM events WHERE id = ?1",
             params![event_id],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, i64>(2)?)),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
         )
         .optional()
         .map_err(AppError::from)
     })?;
     let Some((camera_id, mut segment_id, start_ms)) = ev_row else {
-        return Err(AppError::NotFound(format!("Sự kiện #{event_id} không tồn tại")));
+        return Err(AppError::NotFound(format!(
+            "Sự kiện #{event_id} không tồn tại"
+        )));
     };
 
     authorize_camera_action(&state.pool, user, camera_id, CameraAction::Configure)?;
@@ -215,9 +241,9 @@ pub async fn pin_event_segment(
     }
 
     let pinned_int = i64::from(is_pinned);
-    state
-        .writer
-        .exec_blocking(move |conn| {
+    let writer = state.writer.clone();
+    tokio::task::spawn_blocking(move || {
+        writer.exec_blocking(move |conn| {
             conn.execute(
                 "UPDATE events SET is_pinned = ?1, segment_id = COALESCE(segment_id, ?2) WHERE id = ?3",
                 params![pinned_int, segment_id, event_id],
@@ -229,18 +255,131 @@ pub async fn pin_event_segment(
                 )?;
             }
             Ok(())
-        })?;
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Lỗi tác vụ ghi CSDL: {e}")))??;
 
     log_audit_event(
         &state.writer,
         Some(user.user_id),
         &user.username,
         "events",
-        if is_pinned { "PIN_EVENT_SEGMENT" } else { "UNPIN_EVENT_SEGMENT" },
+        if is_pinned {
+            "PIN_EVENT_SEGMENT"
+        } else {
+            "UNPIN_EVENT_SEGMENT"
+        },
         Some(event_id.to_string()),
         client_ip,
         serde_json::json!({ "camera_id": camera_id, "segment_id": segment_id, "is_pinned": is_pinned }),
     );
 
     Ok(segment_id.unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::app_config::bootstrap_system;
+    use crate::config::hardware_profile::HardwareProfile;
+    use crate::db::db_batch_writer::DbBatchWriter;
+    use crate::db::sqlite_pool::SqlitePool;
+    use crate::middlewares::auth_guard::SubjectType;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn list_events_filters_permitted_cameras_before_sql_limit() {
+        let dir = TempDir::new().unwrap();
+        let pool = Arc::new(SqlitePool::open(dir.path()).unwrap());
+        let writer = DbBatchWriter::start(pool.open_writer_conn().unwrap());
+        let boot = bootstrap_system(&pool, &writer, dir.path(), 18080)
+            .await
+            .unwrap();
+        let state = AppState::from_bootstrap(
+            dir.path().to_path_buf(),
+            pool,
+            writer,
+            boot,
+            HardwareProfile::detect(),
+        )
+        .unwrap();
+
+        let viewer_id: i64 = state
+            .writer
+            .exec_immediate(|conn| {
+                let vol_id: i64 = conn.query_row(
+                    "SELECT id FROM storage_volumes LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )?;
+                conn.execute(
+                    "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, created_at) \
+                     VALUES('c1', 'Cam1', '192.168.1.11', 'rtsp://192.168.1.11/s', ?1, 1000)",
+                    params![vol_id],
+                )?;
+                let c1 = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, created_at) \
+                     VALUES('c2', 'Cam2', '192.168.1.12', 'rtsp://192.168.1.12/s', ?1, 1000)",
+                    params![vol_id],
+                )?;
+                let c2 = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO users(username, password_hash, role, is_active, created_at) \
+                     VALUES('viewer1', 'h', 'viewer', 1, 1000)",
+                    [],
+                )?;
+                let uid = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO camera_permissions(subject_type, subject_id, camera_id, can_view_live) \
+                     VALUES('user', ?1, ?2, 1)",
+                    params![uid, c1],
+                )?;
+                conn.execute(
+                    "INSERT INTO events(event_uuid, camera_id, event_type, label, confidence, start_time_ms, end_time_ms, metadata_json, is_pinned, created_at) \
+                     VALUES('ev1', ?1, 'motion', 'motion', 1.0, 1000, 2000, '{}', 0, 1000)",
+                    params![c1],
+                )?;
+                for idx in 0..3 {
+                    conn.execute(
+                        "INSERT INTO events(event_uuid, camera_id, event_type, label, confidence, start_time_ms, end_time_ms, metadata_json, is_pinned, created_at) \
+                         VALUES(?1, ?2, 'motion', 'motion', 1.0, ?3, ?4, '{}', 0, ?3)",
+                        params![format!("ev_other_{idx}"), c2, 5000 + idx, 6000 + idx],
+                    )?;
+                }
+                Ok(uid)
+            })
+            .await
+            .unwrap();
+
+        let viewer = AuthUser {
+            subject_type: SubjectType::User,
+            subject_id: viewer_id,
+            user_id: viewer_id,
+            username: "viewer1".to_string(),
+            role: "viewer".to_string(),
+            client_ip: "127.0.0.1".to_string(),
+        };
+        let events = list_events(
+            &state,
+            &viewer,
+            &EventListQuery {
+                camera_id: None,
+                event_type: None,
+                label: None,
+                severity: None,
+                from: None,
+                to: None,
+                limit: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_uuid, "ev1");
+
+        state.writer.shutdown().await;
+    }
 }

@@ -46,8 +46,8 @@ pub use super::update_manifest::{
 };
 pub use super::update_scheduler::{
     DEFAULT_CHECK_TIMES, DEFAULT_UPDATE_POLICY, DeferDecision, GATE_MAX_DEFER_MS,
-    GATE_RETRY_INTERVAL_MS, MAX_CHECK_TIMES, MAX_JITTER_SECS, MIN_CHECK_TIMES, UpdateScheduleConfig,
-    UpdateScheduler, detect_local_timezone_label, normalize_check_times_list,
+    GATE_RETRY_INTERVAL_MS, MAX_CHECK_TIMES, MAX_JITTER_SECS, MIN_CHECK_TIMES,
+    UpdateScheduleConfig, UpdateScheduler, detect_local_timezone_label, normalize_check_times_list,
     parse_check_times_input, read_last_checked_at_ms, read_schedule_config, sample_jitter_secs,
     save_schedule_config,
 };
@@ -56,7 +56,8 @@ pub use super::update_state_store::{
     STAGED_DIR_NAME, STAGED_PART_FILENAME, UPDATE_LOG_FILENAME, UPDATE_STATUS_FILENAME,
     UpdaterMachineState, append_update_log, apply_trigger_path, data_update_log_path,
     read_apply_trigger, read_update_status_file, remove_apply_trigger, staged_binary_path,
-    staged_dir, staged_part_path, update_status_path, write_apply_trigger, write_update_status_file,
+    staged_dir, staged_part_path, update_status_path, write_apply_trigger,
+    write_update_status_file,
 };
 
 const BACKOFF_STEPS_SECS: [u64; 4] = [60, 300, 900, 3_600];
@@ -231,7 +232,10 @@ fn persisted_from_runtime(rt: &UpdaterRuntimeState, now_ms: i64) -> PersistedUpd
 
 fn publish_update_event(state: &AppState, rt: &UpdaterRuntimeState, has_newer_notify: bool) {
     state.event_bus.publish(SystemEvent::UpdateStatusChanged {
-        state: rt.machine_state.legacy_state_str(has_newer_notify).to_string(),
+        state: rt
+            .machine_state
+            .legacy_state_str(has_newer_notify)
+            .to_string(),
         current_version: CURRENT_VERSION.to_string(),
         latest_version: rt.latest_version.clone(),
         update_type: rt.update_type.clone(),
@@ -270,48 +274,62 @@ pub fn get_update_status(state: &AppState) -> Result<UpdateStatusDto, AppError> 
         .as_ref()
         .is_some_and(|disk| disk.updated_at_ms > rt.updated_at_ms);
 
-    let (machine_state, latest_version, update_type, has_db_migration, changelog_vi, changelog_en, last_error, deferred_count, first_deferred_at_ms, next_retry_at_ms) =
-        if use_disk {
-            let disk = disk_status.as_ref().unwrap();
-            (
-                disk.status,
-                disk.target_version.clone().or_else(|| rt.latest_version.clone()),
-                disk.update_type.clone().or_else(|| rt.update_type.clone()),
-                disk.has_db_migration,
-                if disk.changelog_vi.is_empty() {
-                    rt.changelog_vi.clone()
-                } else {
-                    disk.changelog_vi.clone()
-                },
-                if disk.changelog_en.is_empty() {
-                    rt.changelog_en.clone()
-                } else {
-                    disk.changelog_en.clone()
-                },
-                disk.last_error.clone().or_else(|| rt.last_error.clone()).or(persisted_err),
-                disk.deferred_count,
-                disk.first_deferred_at_ms,
-                disk.next_retry_at_ms.or(rt.next_retry_at_ms),
-            )
-        } else {
-            (
-                rt.machine_state,
-                rt.latest_version.clone(),
-                rt.update_type.clone(),
-                rt.has_db_migration,
-                rt.changelog_vi.clone(),
-                rt.changelog_en.clone(),
-                rt.last_error.clone().or(persisted_err),
-                rt.deferred_count,
-                rt.first_deferred_at_ms,
-                rt.next_retry_at_ms,
-            )
-        };
+    let (
+        machine_state,
+        latest_version,
+        update_type,
+        has_db_migration,
+        changelog_vi,
+        changelog_en,
+        last_error,
+        deferred_count,
+        first_deferred_at_ms,
+        next_retry_at_ms,
+    ) = if use_disk {
+        let disk = disk_status.as_ref().unwrap();
+        (
+            disk.status,
+            disk.target_version
+                .clone()
+                .or_else(|| rt.latest_version.clone()),
+            disk.update_type.clone().or_else(|| rt.update_type.clone()),
+            disk.has_db_migration,
+            if disk.changelog_vi.is_empty() {
+                rt.changelog_vi.clone()
+            } else {
+                disk.changelog_vi.clone()
+            },
+            if disk.changelog_en.is_empty() {
+                rt.changelog_en.clone()
+            } else {
+                disk.changelog_en.clone()
+            },
+            disk.last_error
+                .clone()
+                .or_else(|| rt.last_error.clone())
+                .or(persisted_err),
+            disk.deferred_count,
+            disk.first_deferred_at_ms,
+            disk.next_retry_at_ms.or(rt.next_retry_at_ms),
+        )
+    } else {
+        (
+            rt.machine_state,
+            rt.latest_version.clone(),
+            rt.update_type.clone(),
+            rt.has_db_migration,
+            rt.changelog_vi.clone(),
+            rt.changelog_en.clone(),
+            rt.last_error.clone().or(persisted_err),
+            rt.deferred_count,
+            rt.first_deferred_at_ms,
+            rt.next_retry_at_ms,
+        )
+    };
 
     let env = detect_runtime_environment();
     let has_newer = latest_version.as_deref().is_some_and(|v| {
-        classify_version_bump(CURRENT_VERSION, v, false, has_db_migration)
-            .is_ok_and(|c| c.is_newer)
+        classify_version_bump(CURRENT_VERSION, v, false, has_db_migration).is_ok_and(|c| c.is_newer)
     });
     let legacy_state = if env == "docker" && has_newer {
         "docker_manual".to_string()
@@ -484,7 +502,15 @@ async fn fetch_and_verify_manifest(
     let allow_local_http = is_local_http_allowed();
     if let Err(err) = validate_release_url(url, allow_local_http) {
         let msg = err.to_string();
-        transition_error(state, UpdaterMachineState::Rejected, &msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Rejected,
+            &msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Err(err);
     }
 
@@ -575,7 +601,15 @@ async fn fetch_and_verify_manifest(
 
     if !raw.status.is_success() {
         let msg = format!("Máy chủ manifest trả HTTP {}", raw.status);
-        transition_error(state, UpdaterMachineState::Failed, &msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Failed,
+            &msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Ok(None);
     }
 
@@ -589,14 +623,30 @@ async fn fetch_and_verify_manifest(
         Ok(m) => m,
         Err(e) => {
             let msg = format!("Từ chối bản cập nhật: manifest v2 JSON không hợp lệ: {e}");
-            transition_error(state, UpdaterMachineState::Rejected, &msg, now_ms, false, None).await;
+            transition_error(
+                state,
+                UpdaterMachineState::Rejected,
+                &msg,
+                now_ms,
+                false,
+                None,
+            )
+            .await;
             return Err(AppError::BadGateway(msg));
         }
     };
 
     if let Err(err) = validate_and_verify_manifest(&manifest, allow_local_http) {
         let msg = err.to_string();
-        transition_error(state, UpdaterMachineState::Rejected, &msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Rejected,
+            &msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Err(err);
     }
 
@@ -633,7 +683,16 @@ pub async fn check_for_updates_with_options(
         return get_update_status(state);
     };
 
-    process_verified_manifest(state, manifest, &url, &policy_cfg, now_ms, opts, manual_force).await
+    process_verified_manifest(
+        state,
+        manifest,
+        &url,
+        &policy_cfg,
+        now_ms,
+        opts,
+        manual_force,
+    )
+    .await
 }
 
 async fn process_verified_manifest(
@@ -645,7 +704,12 @@ async fn process_verified_manifest(
     opts: UpdateApplyOptions,
     manual_force: bool,
 ) -> Result<UpdateStatusDto, AppError> {
-    let cls = classify_version_bump(CURRENT_VERSION, &manifest.version, false, manifest.has_db_migration)?;
+    let cls = classify_version_bump(
+        CURRENT_VERSION,
+        &manifest.version,
+        false,
+        manifest.has_db_migration,
+    )?;
     if !cls.is_newer {
         let persisted = {
             let mut rt = state
@@ -755,7 +819,9 @@ pub async fn apply_pending_update_with_options(
             let resolved = resolve_manifest_url(opts.manifest_url_override.as_deref());
             fetch_and_verify_manifest(state, &resolved, true, now_ms)
                 .await?
-                .ok_or_else(|| AppError::NotFound("Không có thông tin bản cập nhật khả dụng".into()))?
+                .ok_or_else(|| {
+                    AppError::NotFound("Không có thông tin bản cập nhật khả dụng".into())
+                })?
         }
     };
 
@@ -783,7 +849,12 @@ async fn stage_and_trigger_inner(
     manual_apply: bool,
 ) -> Result<UpdateStatusDto, AppError> {
     let now_ms = opts.now_ms_override.unwrap_or_else(unix_now_ms);
-    let cls = classify_version_bump(CURRENT_VERSION, &manifest.version, false, manifest.has_db_migration)?;
+    let cls = classify_version_bump(
+        CURRENT_VERSION,
+        &manifest.version,
+        false,
+        manifest.has_db_migration,
+    )?;
     if !cls.is_newer {
         return Err(AppError::BadRequest(
             "Hệ thống đang chạy phiên bản mới nhất".into(),
@@ -811,7 +882,15 @@ async fn stage_and_trigger_inner(
     let allow_local_http = is_local_http_allowed();
     if let Err(err) = validate_and_verify_manifest(&manifest, allow_local_http) {
         let msg = err.to_string();
-        transition_error(state, UpdaterMachineState::Rejected, &msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Rejected,
+            &msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Err(err);
     }
 
@@ -904,7 +983,15 @@ async fn stage_and_trigger_inner(
             "Từ chối bản cập nhật: kích thước tải về ({} B) không khớp manifest ({} B)",
             download.bytes_written, asset.size_bytes
         );
-        transition_error(state, UpdaterMachineState::Rejected, &msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Rejected,
+            &msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Err(AppError::BadGateway(msg));
     }
     if !download.sha256_hex.eq_ignore_ascii_case(&expected_sha) {
@@ -913,14 +1000,30 @@ async fn stage_and_trigger_inner(
             "Từ chối bản cập nhật: mã băm SHA-256 không khớp ({} != {expected_sha})",
             download.sha256_hex
         );
-        transition_error(state, UpdaterMachineState::Rejected, &msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Rejected,
+            &msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Err(AppError::BadGateway(msg));
     }
     let release_msg = canonical_release_payload(&manifest.version, arch_key, &download.sha256_hex);
     if !verify_ed25519_any_trusted(release_msg.as_bytes(), &asset.sig_ed25519) {
         let _ = fs::remove_file(&part_path);
         let msg = "Từ chối bản cập nhật: chữ ký ed25519 không khớp khóa công khai tin cậy";
-        transition_error(state, UpdaterMachineState::Rejected, msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Rejected,
+            msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Err(AppError::BadGateway(msg.into()));
     }
 
@@ -940,7 +1043,15 @@ async fn stage_and_trigger_inner(
     if let Err(err) = run_staged_binary_self_test(&ready_path).await {
         let _ = fs::remove_file(&ready_path);
         let msg = format!("Tự kiểm tra tệp thực thi mới thất bại: {err}");
-        transition_error(state, UpdaterMachineState::Failed, &msg, now_ms, false, None).await;
+        transition_error(
+            state,
+            UpdaterMachineState::Failed,
+            &msg,
+            now_ms,
+            false,
+            None,
+        )
+        .await;
         return Err(err);
     }
 
@@ -1061,9 +1172,9 @@ async fn finalize_staged_with_gate(
 
     let db_bak_path = state.data_dir.join(PRE_UPDATE_DB_BACKUP);
     let _ = fs::remove_file(&db_bak_path);
-    let bak_escaped = db_bak_path.to_string_lossy().replace('\'', "''");
+    let bak_path_str = db_bak_path.to_string_lossy().into_owned();
     let _ = state.pool.read(move |conn| {
-        conn.execute(&format!("VACUUM INTO '{bak_escaped}'"), [])?;
+        conn.execute("VACUUM INTO ?1", params![bak_path_str])?;
         Ok(())
     });
 
@@ -1133,19 +1244,22 @@ pub async fn retry_staged_apply_gate(
 
 pub fn spawn_auto_updater_loop(state: AppState) -> JoinHandle<()> {
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(20)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(20)) => {}
+            _ = state.shutdown_notify.notified() => return,
+        }
         let mut scheduler = UpdateScheduler::default();
         let mut ticker = tokio::time::interval(Duration::from_secs(30));
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
         loop {
-            ticker.tick().await;
+            tokio::select! {
+                _ = ticker.tick() => {}
+                _ = state.shutdown_notify.notified() => break,
+            }
             let now_ms = unix_now_ms();
 
-            let cfg = state
-                .pool
-                .read(read_schedule_config)
-                .unwrap_or_default();
+            let cfg = state.pool.read(read_schedule_config).unwrap_or_default();
             if cfg.policy == "disabled" {
                 continue;
             }
@@ -1171,10 +1285,7 @@ pub fn spawn_auto_updater_loop(state: AppState) -> JoinHandle<()> {
                 continue;
             }
 
-            let last_checked_ms = state
-                .pool
-                .read(read_last_checked_at_ms)
-                .unwrap_or(0);
+            let last_checked_ms = state.pool.read(read_last_checked_at_ms).unwrap_or(0);
             if scheduler.is_check_due(now_ms, last_checked_ms, &cfg.check_times) {
                 let _ = check_for_updates(&state, false).await;
                 scheduler.reroll_jitter();

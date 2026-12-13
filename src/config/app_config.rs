@@ -182,9 +182,15 @@ async fn bootstrap_with_flags(
 
     let report = writer
         .exec_immediate(move |conn| {
-            let db_uuid = upsert_setting_if_missing(conn, "db_uuid", &gen_db_uuid, "string", now_ms)?;
-            let master_enc_key =
-                upsert_setting_if_missing(conn, "master_enc_key", &gen_master_key, "string", now_ms)?;
+            let db_uuid =
+                upsert_setting_if_missing(conn, "db_uuid", &gen_db_uuid, "string", now_ms)?;
+            let master_enc_key = upsert_setting_if_missing(
+                conn,
+                "master_enc_key",
+                &gen_master_key,
+                "string",
+                now_ms,
+            )?;
             let jwt_secret =
                 upsert_setting_if_missing(conn, "jwt_secret", &gen_jwt_secret, "string", now_ms)?;
             upsert_setting_if_missing(conn, "trusted_proxies", &proxies_json, "json", now_ms)?;

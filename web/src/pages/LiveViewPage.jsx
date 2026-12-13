@@ -44,6 +44,7 @@ export function LiveViewPage() {
   const [expandedCamId, setExpandedCamId] = useState(initialCamFromUrl);
   const [ptzCam, setPtzCam] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const canManage = ['admin', 'operator'].includes(authUser.value?.user?.role);
   const cameras = camerasList.value || [];
   const whepAvailable = Boolean(overviewData.value?.go2rtc_whep_available);
@@ -78,21 +79,22 @@ export function LiveViewPage() {
     });
   }, [layout, globalStream, focusedCamId, kioskMode.value, userPinnedLayout]);
 
+  const loadCameras = async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const res = await apiRequest('/api/v1/cameras');
+      camerasList.value = res?.items || res || [];
+    } catch (err) {
+      setLoadError(err.message);
+      pushToast(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    let active = true;
-    apiRequest('/api/v1/cameras')
-      .then((res) => {
-        if (active) camerasList.value = res?.items || res || [];
-      })
-      .catch((err) => {
-        if (active) pushToast(err.message, 'error');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    loadCameras();
   }, []);
 
   useEffect(() => {
@@ -168,6 +170,7 @@ export function LiveViewPage() {
               <button
                 key={grid}
                 type="button"
+                aria-pressed={activeLayout === grid}
                 onClick={() => {
                   setExpandedCamId(null);
                   replaceRouteQuery({ cam: null });
@@ -193,6 +196,7 @@ export function LiveViewPage() {
               <button
                 key={mode.id}
                 type="button"
+                aria-pressed={globalStream === mode.id}
                 onClick={() => {
                   setGlobalStream(mode.id);
                   setStreamSeq((n) => n + 1);
@@ -217,6 +221,7 @@ export function LiveViewPage() {
                 <button
                   key={tp.id}
                   type="button"
+                  aria-pressed={transportMode === tp.id}
                   onClick={() => {
                     setWhepFallbackMap({});
                     setTransportMode(tp.id);
@@ -243,7 +248,21 @@ export function LiveViewPage() {
         </div>
       </div>
 
-      {loading ? (
+      {loadError && cameras.length === 0 ? (
+        <div
+          role="alert"
+          class="p-6 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 text-center space-y-3"
+        >
+          <div class="text-xs font-semibold">{loadError}</div>
+          <button
+            type="button"
+            onClick={loadCameras}
+            class="h-9 px-4 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+          >
+            {t('retryBtn')}
+          </button>
+        </div>
+      ) : loading ? (
         <div class="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
           {t('connectingStream')}
         </div>

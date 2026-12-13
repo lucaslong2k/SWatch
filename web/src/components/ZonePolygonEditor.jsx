@@ -17,7 +17,16 @@ export function ZonePolygonEditor({ camera, onClose }) {
   const [draftPoints, setDraftPoints] = useState([]);
   const [dragIdx, setDragIdx] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [snapFailed, setSnapFailed] = useState(false);
   const [snapTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !saving) onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [saving, onClose]);
 
   const loadZones = async () => {
     try {
@@ -110,16 +119,28 @@ export function ZonePolygonEditor({ camera, onClose }) {
   const activeColor = ZONE_META[zoneType]?.color || '#10B981';
 
   return (
-    <div class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/70 backdrop-blur-sm">
-      <div class="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden">
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/70 backdrop-blur-sm"
+      onClick={() => {
+        if (!saving && dragIdx === null) onClose?.();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="zone-editor-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        class="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-emerald-950/70 bg-white dark:bg-[#111a15] shadow-2xl overflow-hidden"
+      >
         <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <h3 class="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+          <h3 id="zone-editor-modal-title" class="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate">
             {t.value('zonesModalTitle')} — {camera.name}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10"
+            aria-label={t.value('close')}
+            class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
           >
             <X class="w-4 h-4" />
           </button>
@@ -128,11 +149,18 @@ export function ZonePolygonEditor({ camera, onClose }) {
         <div class="p-4 sm:p-5 overflow-y-auto grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div class="lg:col-span-2 space-y-2">
             <div class="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-700 select-none touch-none">
-              <img
-                src={`/api/v1/streams/${camera.id}/snapshot.jpg?t=${snapTick}`}
-                alt={camera.name}
-                class="w-full h-full object-contain pointer-events-none"
-              />
+              {snapFailed ? (
+                <div class="w-full h-full flex items-center justify-center px-4 text-center text-xs text-slate-400">
+                  {t.value('snapshotUnavailableHint')}
+                </div>
+              ) : (
+                <img
+                  src={`/api/v1/streams/${camera.id}/snapshot.jpg?t=${snapTick}`}
+                  alt={camera.name}
+                  onError={() => setSnapFailed(true)}
+                  class="w-full h-full object-contain pointer-events-none"
+                />
+              )}
               <svg
                 ref={svgRef}
                 viewBox="0 0 1000 1000"
@@ -265,14 +293,16 @@ export function ZonePolygonEditor({ camera, onClose }) {
                       <button
                         type="button"
                         onClick={() => handleToggleZone(z)}
-                        class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10"
+                        aria-label={`${t.value('ariaToggleVisibility')} ${z.name}`}
+                        class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
                       >
                         {z.enabled ? <Eye class="w-3.5 h-3.5 text-emerald-500" /> : <EyeOff class="w-3.5 h-3.5 text-slate-400" />}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteZone(z.id)}
-                        class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10"
+                        aria-label={`${t.value('deleteBtn')} ${z.name}`}
+                        class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash2 class="w-3.5 h-3.5" />
                       </button>

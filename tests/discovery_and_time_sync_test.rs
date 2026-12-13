@@ -20,9 +20,7 @@ use swatch::modules::discovery::onvif_soap_client::{
     OnvifProfileDto, build_soap_envelope, extract_first_tag_value, parse_capabilities_or_services,
     parse_device_info, parse_media_profiles, rewrite_uri_host, select_best_profile_streams,
 };
-use swatch::modules::ingest::camera_ingest_worker::{
-    RetinaIngestSource, should_retry_video_only,
-};
+use swatch::modules::ingest::camera_ingest_worker::{RetinaIngestSource, should_retry_video_only};
 use swatch::utils::api_response::AppError;
 use swatch::utils::ssrf_guard::{
     ScanTargetSpec, format_url_host, is_rfc1918_private_ipv4, parse_scan_target_specs,
@@ -36,7 +34,7 @@ fn ssrf_guard_allows_lan_and_blocks_dangerous_targets() {
         "192.168.1.50",
         "10.0.0.12",
         "172.16.5.20",
-        "100.124.248.22",
+        "100.64.10.22",
         "fc00::1",
         "fd7a:115c:a1e0:b1a:0:1:c0a8:13d",
         "[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]",
@@ -100,23 +98,24 @@ fn ssrf_guard_allows_lan_and_blocks_dangerous_targets() {
 
 #[tokio::test]
 async fn resolve_and_validate_probe_host_handles_literals_and_nxdomain_422() {
-    let (host_v4, ips_v4) = resolve_and_validate_probe_host("100.124.248.22")
+    let (host_v4, ips_v4) = resolve_and_validate_probe_host("100.64.10.22")
         .await
         .unwrap();
-    assert_eq!(host_v4, "100.124.248.22");
-    assert_eq!(ips_v4, vec![IpAddr::V4(Ipv4Addr::new(100, 124, 248, 22))]);
+    assert_eq!(host_v4, "100.64.10.22");
+    assert_eq!(ips_v4, vec![IpAddr::V4(Ipv4Addr::new(100, 64, 10, 22))]);
 
-    let (host_v6, ips_v6) =
-        resolve_and_validate_probe_host("[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]")
-            .await
-            .unwrap();
+    let (host_v6, ips_v6) = resolve_and_validate_probe_host("[fd7a:115c:a1e0:b1a:0:1:c0a8:13d]")
+        .await
+        .unwrap();
     assert_eq!(host_v6, "fd7a:115c:a1e0:b1a:0:1:c0a8:13d");
     assert_eq!(
         ips_v6,
         vec!["fd7a:115c:a1e0:b1a:0:1:c0a8:13d".parse::<IpAddr>().unwrap()]
     );
 
-    let err_pub = resolve_and_validate_probe_host("8.8.8.8").await.unwrap_err();
+    let err_pub = resolve_and_validate_probe_host("8.8.8.8")
+        .await
+        .unwrap_err();
     assert!(matches!(err_pub, AppError::Forbidden(_)));
 
     let err_nx = resolve_and_validate_probe_host("nonexistent-camera-192-168-1-61.invalid")
@@ -154,7 +153,7 @@ fn parse_scan_target_specs_disambiguates_hyphenated_hostnames_and_ipv4_ranges() 
 
     // Malformed ranges, SSRF ranges, and public IP ranges must fail
     assert!(parse_scan_target_specs("192.168.1.10-20-30").is_err());
-    assert!(parse_scan_target_specs("10.12.25.10-5").is_err());
+    assert!(parse_scan_target_specs("10.20.30.10-5").is_err());
     assert!(parse_scan_target_specs("127.1-5").is_err());
     assert!(parse_scan_target_specs("8.8.8.1-5").is_err());
     assert!(parse_scan_target_specs("2001:4860:4860::8888/128").is_err());
@@ -374,10 +373,19 @@ fn auto_lan_scan_blocks_public_ips_and_expands_private_subnets() {
 
     // Pure public / CGNAT / link-local VPS host must return 0 targets (never scan datacenter neighbors)
     let public_only = vec![
-        ("eth0".to_string(), "203.0.113.42/24".parse::<Ipv4Net>().unwrap()),
+        (
+            "eth0".to_string(),
+            "203.0.113.42/24".parse::<Ipv4Net>().unwrap(),
+        ),
         ("eth0".to_string(), "8.8.8.8/32".parse::<Ipv4Net>().unwrap()),
-        ("tailscale0".to_string(), "100.124.248.102/32".parse::<Ipv4Net>().unwrap()),
-        ("eth0".to_string(), "169.254.169.254/32".parse::<Ipv4Net>().unwrap()),
+        (
+            "tailscale0".to_string(),
+            "100.64.10.102/32".parse::<Ipv4Net>().unwrap(),
+        ),
+        (
+            "eth0".to_string(),
+            "169.254.169.254/32".parse::<Ipv4Net>().unwrap(),
+        ),
     ];
     let public_scan = collect_auto_lan_ips_from_candidates(&public_only, &empty_arp);
     assert!(
@@ -387,26 +395,38 @@ fn auto_lan_scan_blocks_public_ips_and_expands_private_subnets() {
 
     // Mixed host with public IP + LAN /24 + Tailscale /23 subnet route + Docker bridge
     let mixed = vec![
-        ("eth0".to_string(), "198.51.100.10/24".parse::<Ipv4Net>().unwrap()),
-        ("enp0s6".to_string(), "10.12.24.102/24".parse::<Ipv4Net>().unwrap()),
-        ("route".to_string(), "10.12.24.0/23".parse::<Ipv4Net>().unwrap()),
-        ("docker0".to_string(), "172.17.0.1/16".parse::<Ipv4Net>().unwrap()),
+        (
+            "eth0".to_string(),
+            "198.51.100.10/24".parse::<Ipv4Net>().unwrap(),
+        ),
+        (
+            "enp0s6".to_string(),
+            "10.20.24.102/24".parse::<Ipv4Net>().unwrap(),
+        ),
+        (
+            "route".to_string(),
+            "10.20.24.0/23".parse::<Ipv4Net>().unwrap(),
+        ),
+        (
+            "docker0".to_string(),
+            "172.17.0.1/16".parse::<Ipv4Net>().unwrap(),
+        ),
     ];
     let ips = collect_auto_lan_ips_from_candidates(&mixed, &empty_arp);
     assert!(ips.iter().all(|ip| is_rfc1918_private_ipv4(*ip)));
-    assert!(ips.contains(&Ipv4Addr::new(10, 12, 24, 1)));
-    assert!(ips.contains(&Ipv4Addr::new(10, 12, 25, 1)));
-    assert!(ips.contains(&Ipv4Addr::new(10, 12, 25, 2)));
+    assert!(ips.contains(&Ipv4Addr::new(10, 20, 24, 1)));
+    assert!(ips.contains(&Ipv4Addr::new(10, 20, 25, 1)));
+    assert!(ips.contains(&Ipv4Addr::new(10, 20, 25, 2)));
     assert!(!ips.contains(&Ipv4Addr::new(198, 51, 100, 1)));
     assert!(!ips.contains(&Ipv4Addr::new(172, 17, 0, 1)));
 }
 
 #[test]
 fn validate_scan_target_supports_ranges_and_comma_lists() {
-    let short_range = validate_scan_target("10.12.25.1-5").unwrap();
+    let short_range = validate_scan_target("10.20.30.1-5").unwrap();
     assert_eq!(short_range.len(), 5);
-    assert_eq!(short_range[0], Ipv4Addr::new(10, 12, 25, 1));
-    assert_eq!(short_range[4], Ipv4Addr::new(10, 12, 25, 5));
+    assert_eq!(short_range[0], Ipv4Addr::new(10, 20, 30, 1));
+    assert_eq!(short_range[4], Ipv4Addr::new(10, 20, 30, 5));
 
     let full_range = validate_scan_target("192.168.1.10-192.168.1.15").unwrap();
     assert_eq!(full_range.len(), 6);
@@ -414,16 +434,16 @@ fn validate_scan_target_supports_ranges_and_comma_lists() {
     assert_eq!(full_range[5], Ipv4Addr::new(192, 168, 1, 15));
 
     let comma_list =
-        validate_scan_target("10.12.25.1, 10.12.25.2, 192.168.1.10-12, 10.12.25.1").unwrap();
+        validate_scan_target("10.20.30.1, 10.20.30.2, 192.168.1.10-12, 10.20.30.1").unwrap();
     assert_eq!(comma_list.len(), 5);
-    assert!(comma_list.contains(&Ipv4Addr::new(10, 12, 25, 1)));
+    assert!(comma_list.contains(&Ipv4Addr::new(10, 20, 30, 1)));
     assert!(comma_list.contains(&Ipv4Addr::new(192, 168, 1, 12)));
 
     // Reject SSRF ranges & oversized ranges (> 1024 IPs)
     assert!(validate_scan_target("127.0.0.1-5").is_err());
     assert!(validate_scan_target("169.254.169.1-10").is_err());
-    assert!(validate_scan_target("10.12.0.1-10.12.5.1").is_err());
-    assert!(validate_scan_target("10.12.25.10-5").is_err());
+    assert!(validate_scan_target("10.20.0.1-10.20.5.1").is_err());
+    assert!(validate_scan_target("10.20.30.10-5").is_err());
 }
 
 #[test]
@@ -465,9 +485,9 @@ fn onvif_get_profiles_filters_mjpeg_and_keeps_snapshot_fallback() {
     let dtos: Vec<OnvifProfileDto> = parsed
         .into_iter()
         .zip([
-            "rtsp://10.12.25.1:554/stream1",
-            "rtsp://10.12.25.1:554/stream2",
-            "rtsp://10.12.25.1:554/stream8",
+            "rtsp://10.20.30.1:554/stream1",
+            "rtsp://10.20.30.1:554/stream2",
+            "rtsp://10.20.30.1:554/stream8",
         ])
         .map(|(p, uri)| OnvifProfileDto {
             token: p.token,
@@ -481,9 +501,9 @@ fn onvif_get_profiles_filters_mjpeg_and_keeps_snapshot_fallback() {
         .collect();
 
     let (main_url, sub_url, snap_url) = select_best_profile_streams(&dtos);
-    assert_eq!(main_url.as_deref(), Some("rtsp://10.12.25.1:554/stream1"));
-    assert_eq!(sub_url.as_deref(), Some("rtsp://10.12.25.1:554/stream2"));
-    assert_eq!(snap_url.as_deref(), Some("rtsp://10.12.25.1:554/stream8"));
+    assert_eq!(main_url.as_deref(), Some("rtsp://10.20.30.1:554/stream1"));
+    assert_eq!(sub_url.as_deref(), Some("rtsp://10.20.30.1:554/stream2"));
+    assert_eq!(snap_url.as_deref(), Some("rtsp://10.20.30.1:554/stream8"));
 }
 
 #[tokio::test]
@@ -636,7 +656,8 @@ async fn retina_ingest_falls_back_to_video_only_setup_on_play_eof() {
                             break;
                         }
                     } else if first_line.starts_with("TEARDOWN ") {
-                        let resp = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: 12345678\r\n\r\n");
+                        let resp =
+                            format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: 12345678\r\n\r\n");
                         let _ = sock.write_all(resp.as_bytes()).await;
                         break;
                     }
@@ -654,7 +675,10 @@ async fn retina_ingest_falls_back_to_video_only_setup_on_play_eof() {
         .expect("RetinaIngestSource must recover via video-only SETUP after PLAY EOF");
 
     assert_eq!(codec.video_codec.as_str(), "h264");
-    assert!(codec.audio_codec.is_none(), "Fallback session must be video-only");
+    assert!(
+        codec.audio_codec.is_none(),
+        "Fallback session must be video-only"
+    );
     assert_eq!(audio_setups.load(Ordering::SeqCst), 1);
     assert_eq!(play_ok_count.load(Ordering::SeqCst), 1);
 

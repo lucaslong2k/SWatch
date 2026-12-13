@@ -228,8 +228,9 @@ pub async fn handle_public_share_unlock(
 ) -> Result<(HeaderMap, Json<Value>), AppError> {
     let (link, jwt) =
         unlock_share_link_with_password(&state, &token, &body.password, &ctx.client_ip).await?;
+    let secure_flag = if ctx.proto == "https" { "; Secure" } else { "" };
     let cookie_val = format!(
-        "{}={}; Path=/api/v1/public/share; HttpOnly; SameSite=Lax; Max-Age=3600",
+        "{}={}; Path=/api/v1/public/share; HttpOnly; SameSite=Lax; Max-Age=3600{secure_flag}",
         share_cookie_name(link.id),
         jwt
     );

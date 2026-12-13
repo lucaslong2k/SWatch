@@ -61,9 +61,10 @@ impl UndoStack {
             return Ok(());
         };
         fs::create_dir_all(path)?;
-        self.push(format!("xóa thư mục {}", created_root.display()), move || {
-            remove_path_if_exists(&created_root).map(|_| ())
-        });
+        self.push(
+            format!("xóa thư mục {}", created_root.display()),
+            move || remove_path_if_exists(&created_root).map(|_| ()),
+        );
         Ok(())
     }
 
@@ -74,9 +75,10 @@ impl UndoStack {
             Err(e) => return Err(e),
         };
         let target = path.to_path_buf();
-        self.push(format!("khôi phục tệp {}", target.display()), move || {
-            restore_file(&target, &previous)
-        });
+        self.push(
+            format!("khôi phục tệp {}", target.display()),
+            move || restore_file(&target, &previous),
+        );
         Ok(())
     }
 

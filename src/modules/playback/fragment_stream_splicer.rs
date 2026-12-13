@@ -486,12 +486,8 @@ fn build_splice_plan_blocking(
                 .as_deref()
                 .and_then(G711Kind::from_codec_str)
                 .unwrap_or(default_g711);
-            let parsed = inspect_moof_for_flac(
-                &moof_buf,
-                mdat_payload_len,
-                seq_num,
-                video_decode_time,
-            );
+            let parsed =
+                inspect_moof_for_flac(&moof_buf, mdat_payload_len, seq_num, video_decode_time);
             let Some(parsed) = parsed else {
                 continue;
             };
@@ -510,8 +506,7 @@ fn build_splice_plan_blocking(
             } else {
                 0
             };
-            let raw_samples_per_ch =
-                (raw_audio_bytes / usize::from(audio_channels.max(1))) as u64;
+            let raw_samples_per_ch = (raw_audio_bytes / usize::from(audio_channels.max(1))) as u64;
 
             let min_gap = u64::from(audio_timescale) / 25;
             let valid_gop_timeline = effective_v_ticks <= MAX_VALID_GOP_TICKS_90K;
@@ -602,7 +597,11 @@ fn build_splice_plan_blocking(
         if rewritten_prefix.is_empty() {
             continue;
         }
-        let effective_v_ticks = if v_ticks > 0 { v_ticks } else { fallback_v_ticks };
+        let effective_v_ticks = if v_ticks > 0 {
+            v_ticks
+        } else {
+            fallback_v_ticks
+        };
         let next_video_90k = video_decode_time.saturating_add(effective_v_ticks);
 
         if !strip_all_audio
@@ -792,8 +791,8 @@ fn read_ftyp_moov_prefix_sync(path: &Path) -> Result<Vec<u8>, AppError> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos + 8 <= head.len() {
-        let len = u32::from_be_bytes([head[pos], head[pos + 1], head[pos + 2], head[pos + 3]])
-            as usize;
+        let len =
+            u32::from_be_bytes([head[pos], head[pos + 1], head[pos + 2], head[pos + 3]]) as usize;
         if len < 8 || pos + len > head.len() {
             break;
         }

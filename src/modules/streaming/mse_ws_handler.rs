@@ -171,7 +171,9 @@ async fn serve_mse_socket(mut socket: WebSocket, sub: LiveStreamSubscription) {
 
 async fn serve_mse_loop(
     mut socket: WebSocket,
-    mut rx: tokio::sync::broadcast::Receiver<std::sync::Arc<crate::modules::ingest::media_packet::MediaPacket>>,
+    mut rx: tokio::sync::broadcast::Receiver<
+        std::sync::Arc<crate::modules::ingest::media_packet::MediaPacket>,
+    >,
     prerecord_gop: Vec<std::sync::Arc<crate::modules::ingest::media_packet::MediaPacket>>,
     initial_codec: StreamCodecInfo,
     stream_kind: &str,
@@ -181,11 +183,20 @@ async fn serve_mse_loop(
     let mut muxer = Fmp4LiveMuxer::new(initial_codec.clone());
     let mut active_fingerprint = initial_codec.param_fingerprint.clone();
 
-    if !send_init_bundle(&mut socket, &muxer, stream_kind, requested_stream, fallback_to_main).await {
+    if !send_init_bundle(
+        &mut socket,
+        &muxer,
+        stream_kind,
+        requested_stream,
+        fallback_to_main,
+    )
+    .await
+    {
         return;
     }
 
     let mut last_sent_video_pts: Option<i64> = None;
+    let mut last_sent_audio_pts: Option<i64> = None;
     let mut active_epoch: Option<u64> = None;
     let mut first_fragment_sent = false;
     for pkt in &prerecord_gop {
@@ -198,6 +209,8 @@ async fn serve_mse_loop(
         active_epoch = Some(pkt.session_epoch);
         if pkt.track == PacketTrack::Video {
             last_sent_video_pts = Some(pkt.pts_90k);
+        } else {
+            last_sent_audio_pts = Some(pkt.pts_90k);
         }
     }
     if let Some((frag, _)) = muxer.flush() {
@@ -229,6 +242,7 @@ async fn serve_mse_loop(
                         if epoch_changed || pts_reset {
                             muxer.discard_pending_for_resync();
                             last_sent_video_pts = None;
+                            last_sent_audio_pts = None;
                             active_epoch = Some(pkt.session_epoch);
                             awaiting_keyframe = true;
                         } else if active_epoch.is_none() {
@@ -238,6 +252,12 @@ async fn serve_mse_loop(
                         if let Some(prev_pts) = last_sent_video_pts
                             && pkt.track == PacketTrack::Video
                             && pkt.pts_90k <= prev_pts
+                        {
+                            continue;
+                        }
+                        if let Some(prev_apts) = last_sent_audio_pts
+                            && pkt.track == PacketTrack::Audio
+                            && pkt.pts_90k <= prev_apts
                         {
                             continue;
                         }
@@ -265,6 +285,8 @@ async fn serve_mse_loop(
 
                         if pkt.track == PacketTrack::Video {
                             last_sent_video_pts = Some(pkt.pts_90k);
+                        } else {
+                            last_sent_audio_pts = Some(pkt.pts_90k);
                         }
                         let batch_frames = if !first_fragment_sent
                             && pkt.track == PacketTrack::Video
@@ -284,6 +306,7 @@ async fn serve_mse_loop(
                     Err(RecvError::Lagged(_)) => {
                         muxer.discard_pending_for_resync();
                         last_sent_video_pts = None;
+                        last_sent_audio_pts = None;
                         awaiting_keyframe = true;
                     }
                     Err(RecvError::Closed) => break,

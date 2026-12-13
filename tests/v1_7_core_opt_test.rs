@@ -303,7 +303,10 @@ async fn media_hub_dispatches_single_trigger_event_per_event_window_without_queu
     let codec = Arc::new(make_avc_codec(1280, 720, b"us1-720p", None, 8000));
     let mut ring = PreRecordRingBuffer::new_with_budget(6, 15, 1024, 1, None);
     let base_ms = 1_700_000_000_000i64;
-    ring.push(make_video_pkt(0, base_ms, true, 1024, Some(codec.clone())), 60.0);
+    ring.push(
+        make_video_pkt(0, base_ms, true, 1024, Some(codec.clone())),
+        60.0,
+    );
     ring.push(make_video_pkt(3_600, base_ms + 40, false, 512, None), 60.0);
 
     let mut last_sent_trigger_until_ms = 0i64;
@@ -433,7 +436,8 @@ async fn alert_mode_ram_cache_syncs_across_service_mqtt_settings_and_backup_rest
 }
 
 #[test]
-fn prerecord_ring_buffer_higher_limit_pct_increases_budget_and_compact_caps_always_sub_to_one_gop() {
+fn prerecord_ring_buffer_higher_limit_pct_increases_budget_and_compact_caps_always_sub_to_one_gop()
+{
     let budget_15 = compute_prerecord_budget_bytes(1024, 15, 1);
     let budget_50 = compute_prerecord_budget_bytes(1024, 50, 1);
     assert!(
@@ -468,7 +472,13 @@ fn prerecord_ring_buffer_higher_limit_pct_increases_budget_and_compact_caps_alwa
     let mut ring_80 = PreRecordRingBuffer::new_with_budget(30, 80, 1024, 1, None);
     for gop in 0..5i64 {
         ring_80.push(
-            make_video_pkt(gop * 180_000, 1_700_000_000_000 + gop * 2_000, true, 64_000, None),
+            make_video_pkt(
+                gop * 180_000,
+                1_700_000_000_000 + gop * 2_000,
+                true,
+                64_000,
+                None,
+            ),
             25.0,
         );
     }
@@ -487,7 +497,10 @@ fn prerecord_ring_buffer_higher_limit_pct_increases_budget_and_compact_caps_alwa
     assert_eq!(compact.max_complete_gops(), Some(1));
     for gop in 0..7i64 {
         let base_ms = 1_700_000_000_000 + gop * 2_000;
-        compact.push(make_video_pkt(gop * 180_000, base_ms, true, 128_000, None), 70.0);
+        compact.push(
+            make_video_pkt(gop * 180_000, base_ms, true, 128_000, None),
+            70.0,
+        );
         compact.push(
             make_video_pkt(gop * 180_000 + 3_600, base_ms + 40, false, 32_000, None),
             70.0,
@@ -582,7 +595,12 @@ async fn pcm_audio_ws_coalesces_80ms_and_flushes_on_timeout_and_format_change() 
         "Expected 4 x 20ms G.711 packets coalesced into 1 x 80ms (1280 B) WS binary frame"
     );
 
-    let _ = tx.send(make_audio_pkt(10_000, 1_700_000_000_200, 160, codec_8k_arc.clone()));
+    let _ = tx.send(make_audio_pkt(
+        10_000,
+        1_700_000_000_200,
+        160,
+        codec_8k_arc.clone(),
+    ));
     let (op2, bin2) = tokio::time::timeout(Duration::from_millis(600), ws.read_frame())
         .await
         .expect("~90ms max-age timeout flush failed");
@@ -665,7 +683,13 @@ async fn mse_ws_batches_five_video_frames_while_flushing_instantly_on_keyframe()
     assert!(init_bin.windows(4).any(|w| w == b"ftyp"));
     assert!(init_bin.windows(4).any(|w| w == b"moov"));
 
-    let _ = tx.send(make_video_pkt(90_000, 1_700_000_001_000, true, 512, Some(codec_arc.clone())));
+    let _ = tx.send(make_video_pkt(
+        90_000,
+        1_700_000_001_000,
+        true,
+        512,
+        Some(codec_arc.clone()),
+    ));
     let (op_k1, frag_k1) = tokio::time::timeout(Duration::from_secs(2), ws.read_frame())
         .await
         .expect("cold-start keyframe must emit immediately");
@@ -735,16 +759,16 @@ async fn live_mp4_reemits_init_segment_inline_on_param_fingerprint_change_withou
     let (_dir, state, app, jwt) = setup_test_app().await;
     let cam_id = insert_camera(&state, "CodecSwitchCam", "retina", "always");
 
-    let codec_720 = make_avc_codec(
-        1280,
-        720,
-        b"fp-720p-day",
-        Some(AudioCodecType::Pcma),
-        8_000,
-    );
+    let codec_720 = make_avc_codec(1280, 720, b"fp-720p-day", Some(AudioCodecType::Pcma), 8_000);
     let codec_720_arc = Arc::new(codec_720.clone());
     let gop_720 = vec![
-        make_video_pkt(90_000, 1_700_000_001_000, true, 512, Some(codec_720_arc.clone())),
+        make_video_pkt(
+            90_000,
+            1_700_000_001_000,
+            true,
+            512,
+            Some(codec_720_arc.clone()),
+        ),
         make_audio_pkt(90_000, 1_700_000_001_020, 160, codec_720_arc.clone()),
     ];
     let (hub, tx) = MediaHub::start_synthetic(cam_id, codec_720, gop_720);
@@ -754,7 +778,9 @@ async fn live_mp4_reemits_init_segment_inline_on_param_fingerprint_change_withou
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/streams/{cam_id}/live.mp4?stream=main&mse=1"))
+                .uri(format!(
+                    "/api/v1/streams/{cam_id}/live.mp4?stream=main&mse=1"
+                ))
                 .header("authorization", format!("Bearer {jwt}"))
                 .body(Body::empty())
                 .unwrap(),
@@ -810,11 +836,15 @@ async fn live_mp4_reemits_init_segment_inline_on_param_fingerprint_change_withou
     assert!(switched_chunk.windows(4).any(|w| w == b"moov"));
     assert!(switched_chunk.windows(4).any(|w| w == b"moof"));
     assert!(
-        switched_chunk.windows(4).any(|w| w == [0x07, 0x80, 0x04, 0x38]),
+        switched_chunk
+            .windows(4)
+            .any(|w| w == [0x07, 0x80, 0x04, 0x38]),
         "Updated init_segment must advertise new 1920x1080 dimensions"
     );
     assert!(
-        !switched_chunk.windows(4).any(|w| w == b"alaw" || w == b"soun"),
+        !switched_chunk
+            .windows(4)
+            .any(|w| w == b"alaw" || w == b"soun"),
         "?mse=1 G.711 strip policy must be preserved after switch_codec_seamless"
     );
 
@@ -1030,7 +1060,10 @@ a=ice-pwd:password1234567890123456\r\n";
         .await
         .unwrap();
     assert_eq!(post_resp.status(), StatusCode::CREATED);
-    assert_eq!(post_resp.headers().get("X-SWatch-WHEP-Mode").unwrap(), "go2rtc");
+    assert_eq!(
+        post_resp.headers().get("X-SWatch-WHEP-Mode").unwrap(),
+        "go2rtc"
+    );
     let location = post_resp
         .headers()
         .get("location")
@@ -1039,7 +1072,10 @@ a=ice-pwd:password1234567890123456\r\n";
         .unwrap()
         .to_string();
     let answer_bytes = post_resp.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(String::from_utf8(answer_bytes.to_vec()).unwrap(), mock_answer);
+    assert_eq!(
+        String::from_utf8(answer_bytes.to_vec()).unwrap(),
+        mock_answer
+    );
     assert_eq!(put_hits.load(Ordering::Relaxed), 1);
     assert_eq!(post_hits.load(Ordering::Relaxed), 1);
     assert_eq!(state.whep_sessions.lock().await.len(), 1);

@@ -4,7 +4,7 @@ import { apiRequest } from '../utils/apiClient.js';
 import { formatDateTimeMs } from '../utils/formatters.js';
 import { translate } from '../utils/i18n.js';
 import { supportsFlacInMp4 } from '../utils/mseCapabilities.js';
-import { attemptUnmutedVideoPlay, unmuteVideoElement } from '../utils/playbackHelpers.js';
+import { attemptUnmutedVideoPlay, probePlaybackVideoError, syncCompanionAudio, unmuteVideoElement } from '../utils/playbackHelpers.js';
 
 export function PublicSharePage({ token }) {
   const t = (k, params = null) => translate(locale.value, k, params);
@@ -68,26 +68,8 @@ export function PublicSharePage({ token }) {
   const downloadUrl = `/api/v1/public/share/${token}/download?format=mp4${unlockParam ? `&${unlockParam}` : ''}`;
 
   const syncWavAudio = (el, action) => {
-    const audioEl = wavAudioRef.current;
-    if (!audioEl || !useWavFallback || !el) return;
-    if (action === 'play') {
-      if (Math.abs(audioEl.currentTime - el.currentTime) > 0.2) {
-        audioEl.currentTime = el.currentTime;
-      }
-      audioEl.muted = el.muted;
-      audioEl.volume = el.volume;
-      audioEl.playbackRate = el.playbackRate || 1;
-      audioEl.play?.().catch(() => {});
-    } else if (action === 'pause') {
-      audioEl.pause?.();
-    } else if (action === 'seek') {
-      audioEl.currentTime = el.currentTime;
-    } else if (action === 'volume') {
-      audioEl.muted = el.muted;
-      audioEl.volume = el.volume;
-    } else if (action === 'rate') {
-      audioEl.playbackRate = el.playbackRate || 1;
-    }
+    if (!useWavFallback) return;
+    syncCompanionAudio(wavAudioRef.current, el, action, 1);
   };
 
   const handleVideoError = async (e) => {
@@ -97,27 +79,15 @@ export function PublicSharePage({ token }) {
     }
     const code = e.currentTarget?.error?.code;
     const failedUrl = videoUrl;
-    try {
-      const resp = await fetch(failedUrl, {
-        headers: { Range: 'bytes=0-63' },
-        credentials: 'include',
-      });
-      if (latestVideoUrlRef.current !== failedUrl) return;
-      if (resp.status === 404) {
-        setPlayerError(t('playbackSegmentMissingHint'));
-        return;
-      }
-      const codecHeader = (resp.headers.get('X-SWatch-Video-Codec') || '').toLowerCase();
-      if (codecHeader === 'h265' || codecHeader === 'hevc') {
-        setPlayerError(t('playbackHevcUnsupportedHint'));
-        return;
-      }
-    } catch {
-      if (latestVideoUrlRef.current !== failedUrl) return;
+    const msg = await probePlaybackVideoError({
+      failedUrl,
+      errorCode: code,
+      isCurrentUrl: () => latestVideoUrlRef.current === failedUrl,
+      translate: t,
+    });
+    if (msg) {
+      setPlayerError(msg);
     }
-    setPlayerError(
-      t('playbackDecodeErrorHint').replace('{code}', `MEDIA_ERR_${code || 'DECODE'}`),
-    );
   };
 
   return (
@@ -154,7 +124,10 @@ export function PublicSharePage({ token }) {
           {loading ? (
             <div class="p-10 text-center text-sm text-slate-500">{t('loadingLabel')}</div>
           ) : !info ? (
-            <div class="p-8 rounded-2xl bg-white dark:bg-[#111a15] border border-rose-500/30 text-center space-y-2">
+            <div
+              role="alert"
+              class="p-8 rounded-2xl bg-white dark:bg-[#111a15] border border-rose-500/30 text-center space-y-2"
+            >
               <div class="text-rose-500 font-semibold">{t('shareExpiredOrInvalid')}</div>
               {errorMsg && <div class="text-xs text-slate-500">{errorMsg}</div>}
             </div>
@@ -171,7 +144,7 @@ export function PublicSharePage({ token }) {
                 {formatDateTimeMs(info.end_time_ms, locale.value)}
               </div>
               {errorMsg && (
-                <div class="p-2.5 rounded-lg bg-rose-500/10 text-rose-500 text-xs">
+                <div role="alert" class="p-2.5 rounded-lg bg-rose-500/10 text-rose-500 text-xs">
                   {errorMsg}
                 </div>
               )}

@@ -1,4 +1,4 @@
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,18 +12,21 @@ use crate::utils::crypto_helper::create_local_cli_jwt;
 use crate::utils::http_client::{MAX_RESPONSE_BODY_BYTES, send_http_request_raw};
 
 use super::cli_readonly_db::open_readonly_pool_optional;
+use super::cli_runtime_listener::{
+    format_url_authority_host, probe_listener, resolve_effective_listener,
+};
 
 const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
 const DAEMON_REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 const DAEMON_TOKEN_TTL_SECS: i64 = 300;
 
 struct LocalDaemonAuth {
-    port: u16,
+    target_addr: SocketAddr,
     jwt: String,
 }
 
-fn try_build_local_daemon_auth(pool: &SqlitePool) -> Option<LocalDaemonAuth> {
-    let (port, jwt_secret, admin_row): (u16, String, Option<(i64, String)>) = pool
+fn try_build_local_daemon_auth(data_dir: &Path, pool: &SqlitePool) -> Option<LocalDaemonAuth> {
+    let (db_port, jwt_secret, admin_row): (Option<u16>, String, Option<(i64, String)>) = pool
         .read(|conn| {
             let setting = |key: &str| -> Result<Option<String>, AppError> {
                 Ok(conn
@@ -33,8 +36,8 @@ fn try_build_local_daemon_auth(pool: &SqlitePool) -> Option<LocalDaemonAuth> {
                     .optional()?)
             };
             let port = setting("server_port")?
-                .and_then(|s| s.parse::<u16>().ok())
-                .unwrap_or(8080);
+                .and_then(|s| s.trim().parse::<u16>().ok())
+                .filter(|&p| p >= 1024);
             let secret = setting("jwt_secret")?.unwrap_or_default();
             let admin = conn
                 .query_row(
@@ -51,11 +54,8 @@ fn try_build_local_daemon_auth(pool: &SqlitePool) -> Option<LocalDaemonAuth> {
         return None;
     }
     let (admin_id, admin_username) = admin_row?;
-    TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], port)),
-        DAEMON_CONNECT_TIMEOUT,
-    )
-    .ok()?;
+    let listener = resolve_effective_listener(data_dir, db_port);
+    let target_addr = probe_listener(&listener.host, listener.port, DAEMON_CONNECT_TIMEOUT)?;
     let jwt = create_local_cli_jwt(
         &jwt_secret,
         admin_id,
@@ -64,7 +64,7 @@ fn try_build_local_daemon_auth(pool: &SqlitePool) -> Option<LocalDaemonAuth> {
         DAEMON_TOKEN_TTL_SECS,
     )
     .ok()?;
-    Some(LocalDaemonAuth { port, jwt })
+    Some(LocalDaemonAuth { target_addr, jwt })
 }
 
 pub async fn try_local_daemon_json(
@@ -77,12 +77,13 @@ pub async fn try_local_daemon_json(
         let Some(pool) = open_readonly_pool_optional(data_dir)? else {
             return Ok(None);
         };
-        let Some(auth) = try_build_local_daemon_auth(&pool) else {
+        let Some(auth) = try_build_local_daemon_auth(data_dir, &pool) else {
             return Ok(None);
         };
         auth
     };
-    let url = format!("http://127.0.0.1:{}{path}", auth.port);
+    let host_auth = format_url_authority_host(&auth.target_addr.ip().to_string());
+    let url = format!("http://{host_auth}:{}{path}", auth.target_addr.port());
     let mut headers = vec![("authorization".to_string(), format!("Bearer {}", auth.jwt))];
     let payload = match body {
         Some(v) => {

@@ -88,11 +88,23 @@ fn prerecord_ring_buffer_uses_duration_and_gops_with_ram_guard() {
         let base_ms = 1_700_000_000_000 + gop * 2_000;
         let base_pts = gop * 180_000;
         ring.push(
-            Arc::new(make_video_pkt(base_pts, base_ms, true, 64_000, Some(codec.clone()))),
+            Arc::new(make_video_pkt(
+                base_pts,
+                base_ms,
+                true,
+                64_000,
+                Some(codec.clone()),
+            )),
             60.0,
         );
         ring.push(
-            Arc::new(make_video_pkt(base_pts + 3600, base_ms + 500, false, 16_000, None)),
+            Arc::new(make_video_pkt(
+                base_pts + 3600,
+                base_ms + 500,
+                false,
+                16_000,
+                None,
+            )),
             60.0,
         );
     }
@@ -101,7 +113,13 @@ fn prerecord_ring_buffer_uses_duration_and_gops_with_ram_guard() {
 
     // Trigger low free RAM % (below 15% guard) -> ring shrinks to preserve OS stability
     ring.push(
-        Arc::new(make_video_pkt(800_000, 1_700_000_009_000, true, 64_000, None)),
+        Arc::new(make_video_pkt(
+            800_000,
+            1_700_000_009_000,
+            true,
+            64_000,
+            None,
+        )),
         8.0,
     );
     assert!(ring.complete_gop_count() <= 1);
@@ -194,21 +212,51 @@ async fn micro_fmp4_splits_on_sps_change_recovers_crash_and_enforces_safety_floo
         rtp_loss: 0,
     })
     .unwrap();
-    fmp4.write_packet(&make_video_pkt(180_000, t0 + 2_000, true, 4096, Some(codec_1080.clone())))
-        .unwrap();
-    fmp4.write_packet(&make_video_pkt(360_000, t0 + 4_000, true, 4096, Some(codec_1080)))
-        .unwrap();
+    fmp4.write_packet(&make_video_pkt(
+        180_000,
+        t0 + 2_000,
+        true,
+        4096,
+        Some(codec_1080.clone()),
+    ))
+    .unwrap();
+    fmp4.write_packet(&make_video_pkt(
+        360_000,
+        t0 + 4_000,
+        true,
+        4096,
+        Some(codec_1080),
+    ))
+    .unwrap();
 
     // Dynamic Codec / Resolution / SPS-PPS change -> MUST finalize segment 1 immediately and open segment 2!
     let codec_720 = make_codec(1280, 720, b"sps-720p-night");
-    fmp4.write_packet(&make_video_pkt(540_000, t0 + 6_000, true, 2048, Some(codec_720.clone())))
-        .unwrap();
+    fmp4.write_packet(&make_video_pkt(
+        540_000,
+        t0 + 6_000,
+        true,
+        2048,
+        Some(codec_720.clone()),
+    ))
+    .unwrap();
     fmp4.write_packet(&make_video_pkt(543_600, t0 + 6_040, false, 1024, None))
         .unwrap();
-    fmp4.write_packet(&make_video_pkt(720_000, t0 + 8_000, true, 2048, Some(codec_720.clone())))
-        .unwrap();
-    fmp4.write_packet(&make_video_pkt(900_000, t0 + 10_000, true, 2048, Some(codec_720)))
-        .unwrap();
+    fmp4.write_packet(&make_video_pkt(
+        720_000,
+        t0 + 8_000,
+        true,
+        2048,
+        Some(codec_720.clone()),
+    ))
+    .unwrap();
+    fmp4.write_packet(&make_video_pkt(
+        900_000,
+        t0 + 10_000,
+        true,
+        2048,
+        Some(codec_720),
+    ))
+    .unwrap();
     // Do NOT close segment 2 -> simulate power-loss / kill -9 while segment 2 is `in_progress`!
     drop(fmp4);
 
@@ -227,7 +275,11 @@ async fn micro_fmp4_splits_on_sps_change_recovers_crash_and_enforces_safety_floo
         })
         .unwrap();
 
-    assert_eq!(segs.len(), 2, "SPS/PPS/resolution change must split into 2 segments");
+    assert_eq!(
+        segs.len(),
+        2,
+        "SPS/PPS/resolution change must split into 2 segments"
+    );
     assert_eq!(segs[0].2, "completed");
     assert_eq!(segs[0].3, 1920);
     assert_eq!(segs[1].2, "in_progress");
@@ -237,15 +289,24 @@ async fn micro_fmp4_splits_on_sps_change_recovers_crash_and_enforces_safety_floo
     let seg1_abs = resolve_inside_base(std::path::Path::new(&vol_mount), &segs[0].1).unwrap();
     let seg1_bytes = std::fs::read(&seg1_abs).unwrap();
     let (seg1_frags, seg1_valid_end) = count_complete_fragments(&seg1_bytes).unwrap();
-    assert_eq!(seg1_frags, 3, "Segment 1 should contain 3 flushed GOP fragments");
+    assert_eq!(
+        seg1_frags, 3,
+        "Segment 1 should contain 3 flushed GOP fragments"
+    );
     assert_eq!(seg1_valid_end, seg1_bytes.len());
     let seg1_seek = inspect_fmp4_seek_metadata(&seg1_bytes).expect("Segment 1 seek metadata");
     assert_eq!(seg1_seek.mehd_fragment_duration, 10_800);
-    assert_eq!(u64::from(seg1_seek.mvhd_duration), seg1_seek.mehd_fragment_duration);
+    assert_eq!(
+        u64::from(seg1_seek.mvhd_duration),
+        seg1_seek.mehd_fragment_duration
+    );
     assert!(seg1_seek.mfra_box_size > 0);
     assert_eq!(seg1_seek.mfro_parent_size, seg1_seek.mfra_box_size);
     assert_eq!(seg1_seek.tfra_video_entries.len(), seg1_frags);
-    assert_eq!(seg1_seek.tfra_video_entries[0].0, 0, "first tfdt must start at 0");
+    assert_eq!(
+        seg1_seek.tfra_video_entries[0].0, 0,
+        "first tfdt must start at 0"
+    );
     assert_eq!(seg1_seek.tfra_video_entries[1].0, 3_600);
     assert_eq!(seg1_seek.tfra_video_entries[2].0, 7_200);
     assert_eq!(seg1_seek.tfra_audio_entries.len(), 1);
@@ -282,15 +343,25 @@ async fn micro_fmp4_splits_on_sps_change_recovers_crash_and_enforces_safety_floo
 
     let seg2_bytes = std::fs::read(&seg2_abs).unwrap();
     let (frag_count, valid_end) = count_complete_fragments(&seg2_bytes).unwrap();
-    assert!(frag_count >= 2, "Segment 2 must preserve both pre-crash fragments");
+    assert!(
+        frag_count >= 2,
+        "Segment 2 must preserve both pre-crash fragments"
+    );
     assert_eq!(valid_end, seg2_bytes.len());
-    let seg2_seek = inspect_fmp4_seek_metadata(&seg2_bytes).expect("Recovered Segment 2 seek metadata");
+    let seg2_seek =
+        inspect_fmp4_seek_metadata(&seg2_bytes).expect("Recovered Segment 2 seek metadata");
     assert!(seg2_seek.mehd_fragment_duration > 0);
-    assert_eq!(u64::from(seg2_seek.mvhd_duration), seg2_seek.mehd_fragment_duration);
+    assert_eq!(
+        u64::from(seg2_seek.mvhd_duration),
+        seg2_seek.mehd_fragment_duration
+    );
     assert!(seg2_seek.mfra_box_size > 0);
     assert_eq!(seg2_seek.mfro_parent_size, seg2_seek.mfra_box_size);
     assert_eq!(seg2_seek.tfra_video_entries.len(), frag_count);
-    assert_eq!(seg2_seek.tfra_video_entries[0].0, 0, "recovered tfdt must start at 0");
+    assert_eq!(
+        seg2_seek.tfra_video_entries[0].0, 0,
+        "recovered tfdt must start at 0"
+    );
     assert!(seg2_seek.tfra_video_entries[1].0 > 0);
     for &(_t, off) in &seg2_seek.tfra_video_entries {
         let idx = off as usize;
@@ -468,7 +539,11 @@ async fn micro_fmp4_pads_g711_silence_to_prevent_av_drift_on_packet_loss() {
     assert_eq!(seek.tfra_video_entries.len(), 4);
     assert_eq!(seek.tfra_audio_entries.len(), 4);
 
-    for (v, a) in seek.tfra_video_entries.iter().zip(seek.tfra_audio_entries.iter()) {
+    for (v, a) in seek
+        .tfra_video_entries
+        .iter()
+        .zip(seek.tfra_audio_entries.iter())
+    {
         let v_sec = v.0 as f64 / 90_000.0;
         let a_sec = a.0 as f64 / 16_000.0;
         let drift_ms = (v_sec - a_sec).abs() * 1000.0;
@@ -514,7 +589,8 @@ fn sum_moof_track_durations(mp4: &[u8]) -> (u64, u64, usize, usize) {
                         if &t[tp + 4..tp + 8] == b"tfhd" && tb.len() >= 8 {
                             tid = u32::from_be_bytes(tb[4..8].try_into().unwrap());
                         } else if &t[tp + 4..tp + 8] == b"trun" && tb.len() >= 8 {
-                            let flags = u32::from_be_bytes(tb[0..4].try_into().unwrap()) & 0x00FF_FFFF;
+                            let flags =
+                                u32::from_be_bytes(tb[0..4].try_into().unwrap()) & 0x00FF_FFFF;
                             let cnt = u32::from_be_bytes(tb[4..8].try_into().unwrap()) as usize;
                             let mut off = 8
                                 + if flags & 0x1 != 0 { 4 } else { 0 }
@@ -802,9 +878,15 @@ async fn micro_fmp4_splits_on_live_seg_186_audio_dropout_and_handles_29s_gop() {
         None,
         Some("pcma"),
     ];
-    for (idx, ((sid, ac, status, rel), exp_ac)) in rows.iter().zip(expected_audio.iter()).enumerate() {
+    for (idx, ((sid, ac, status, rel), exp_ac)) in
+        rows.iter().zip(expected_audio.iter()).enumerate()
+    {
         assert_eq!(status, "completed");
-        assert_eq!(ac.as_deref(), *exp_ac, "segment #{idx} (id={sid}) audio_codec mismatch");
+        assert_eq!(
+            ac.as_deref(),
+            *exp_ac,
+            "segment #{idx} (id={sid}) audio_codec mismatch"
+        );
         let abs = resolve_inside_base(std::path::Path::new(&vol_mount), rel).unwrap();
         let mp4 = std::fs::read(&abs).unwrap();
         let (v_ticks, a_ticks, v_moofs, a_moofs) = sum_moof_track_durations(&mp4);
@@ -822,7 +904,10 @@ async fn micro_fmp4_splits_on_live_seg_186_audio_dropout_and_handles_29s_gop() {
                 "segment #{idx} A/V drift exceeded 25ms: v={v_sec:.3}s a={a_sec:.3}s drift={drift_ms:.2}ms"
             );
         } else {
-            assert_eq!(a_moofs, 0, "video-only segment #{idx} must not emit traf(2)");
+            assert_eq!(
+                a_moofs, 0,
+                "video-only segment #{idx} must not emit traf(2)"
+            );
             assert!(
                 !mp4.windows(4).any(|w| w == b"soun"),
                 "video-only segment #{idx} must not declare soun track in moov"

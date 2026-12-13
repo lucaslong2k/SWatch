@@ -117,11 +117,16 @@ mod tests {
         ];
 
         let mut gzip_headers = HeaderMap::new();
-        gzip_headers.insert(header::ACCEPT_ENCODING, "gzip, deflate, br".parse().unwrap());
+        gzip_headers.insert(
+            header::ACCEPT_ENCODING,
+            "gzip, deflate, br".parse().unwrap(),
+        );
 
         for route in spa_routes {
             let uri: Uri = route.parse().expect("valid test SPA URI");
-            let resp = serve_spa(HeaderMap::new(), uri.clone()).await.into_response();
+            let resp = serve_spa(HeaderMap::new(), uri.clone())
+                .await
+                .into_response();
             assert_eq!(
                 resp.status(),
                 StatusCode::OK,

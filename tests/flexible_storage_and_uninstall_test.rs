@@ -9,15 +9,15 @@ use serde_json::{Value, json};
 use swatch::app_state::AppState;
 use swatch::build_router;
 use swatch::cli::cli_command::UninstallOptions;
-use swatch::cli::install_manifest::{InstallManifest, ManifestPaths};
-use swatch::cli::cli_storage_ops::{
-    CliStorageAddArgs, add_storage_structured, query_storage_rows, run_storage_ls_command,
-    set_default_storage_structured,
-};
 use swatch::cli::cli_runner::{
     CliCommand, UninstallPaths, inspect_uninstall_videos, parse_cli_invocation_with_tty,
     run_uninstall_with_paths,
 };
+use swatch::cli::cli_storage_ops::{
+    CliStorageAddArgs, add_storage_structured, query_storage_rows, run_storage_ls_command,
+    set_default_storage_structured,
+};
+use swatch::cli::install_manifest::{InstallManifest, ManifestPaths};
 use swatch::config::app_config::bootstrap_system;
 use swatch::config::hardware_profile::HardwareProfile;
 use swatch::db::db_batch_writer::DbBatchWriter;
@@ -141,9 +141,14 @@ async fn storage_api_create_set_default_and_browse_end_to_end() {
         .await
         .unwrap();
     let jwt_secret = boot.jwt_secret.clone();
-    let state =
-        AppState::from_bootstrap(data_dir.clone(), pool.clone(), writer.clone(), boot, HardwareProfile::detect())
-            .unwrap();
+    let state = AppState::from_bootstrap(
+        data_dir.clone(),
+        pool.clone(),
+        writer.clone(),
+        boot,
+        HardwareProfile::detect(),
+    )
+    .unwrap();
     let router = build_router(state.clone());
     InstallManifest::new("test", 8080, &data_dir)
         .save_atomic()
@@ -208,14 +213,20 @@ async fn storage_api_create_set_default_and_browse_end_to_end() {
     assert!(created["data"]["is_default"].as_bool().unwrap());
     assert!(vol2_path.join(".swatch_volume_meta").exists());
     let manifest = InstallManifest::load_or_none(&data_dir).unwrap().unwrap();
-    let manifest_default = manifest.storage_volumes.iter().find(|v| v.is_default).unwrap();
+    let manifest_default = manifest
+        .storage_volumes
+        .iter()
+        .find(|v| v.is_default)
+        .unwrap();
     assert!(manifest_default.mount_path.ends_with("hdd2_recordings"));
 
     let cam_vol: i64 = pool
         .read(|c| {
-            c.query_row("SELECT storage_volume_id FROM cameras WHERE uuid = 'cam-uuid-1'", [], |r| {
-                r.get(0)
-            })
+            c.query_row(
+                "SELECT storage_volume_id FROM cameras WHERE uuid = 'cam-uuid-1'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(Into::into)
         })
         .unwrap();
@@ -232,14 +243,27 @@ async fn storage_api_create_set_default_and_browse_end_to_end() {
     assert_eq!(st, StatusCode::OK, "set default failed: {switched}");
     assert_eq!(switched["data"]["updated_cameras"].as_u64().unwrap(), 1);
     let manifest = InstallManifest::load_or_none(&data_dir).unwrap().unwrap();
-    let manifest_default = manifest.storage_volumes.iter().find(|v| v.is_default).unwrap();
+    let manifest_default = manifest
+        .storage_volumes
+        .iter()
+        .find(|v| v.is_default)
+        .unwrap();
     assert!(manifest_default.mount_path.ends_with("data/recordings"));
-    assert_eq!(manifest.storage_volumes.iter().filter(|v| v.is_default).count(), 1);
+    assert_eq!(
+        manifest
+            .storage_volumes
+            .iter()
+            .filter(|v| v.is_default)
+            .count(),
+        1
+    );
     let cam_vol_after: i64 = pool
         .read(|c| {
-            c.query_row("SELECT storage_volume_id FROM cameras WHERE uuid = 'cam-uuid-1'", [], |r| {
-                r.get(0)
-            })
+            c.query_row(
+                "SELECT storage_volume_id FROM cameras WHERE uuid = 'cam-uuid-1'",
+                [],
+                |r| r.get(0),
+            )
             .map_err(Into::into)
         })
         .unwrap();
@@ -267,18 +291,38 @@ async fn storage_api_create_set_default_and_browse_end_to_end() {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "browse failed: {browse_ok}");
-    assert!(!browse_ok["data"]["suggested_roots"].as_array().unwrap().is_empty());
-    assert!(browse_ok["data"]["directories"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|d| d["name"] == "hdd2_recordings"));
+    assert!(
+        !browse_ok["data"]["suggested_roots"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        browse_ok["data"]["directories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["name"] == "hdd2_recordings")
+    );
 
-    let (st_viewer, _) = send_json(&router, Method::GET, "/api/v1/storage/browse", &viewer_jwt, None).await;
+    let (st_viewer, _) = send_json(
+        &router,
+        Method::GET,
+        "/api/v1/storage/browse",
+        &viewer_jwt,
+        None,
+    )
+    .await;
     assert_eq!(st_viewer, StatusCode::FORBIDDEN);
 
-    let (st_etc, _) =
-        send_json(&router, Method::GET, "/api/v1/storage/browse?path=/etc", &admin_jwt, None).await;
+    let (st_etc, _) = send_json(
+        &router,
+        Method::GET,
+        "/api/v1/storage/browse?path=/etc",
+        &admin_jwt,
+        None,
+    )
+    .await;
     assert_eq!(st_etc, StatusCode::FORBIDDEN);
 
     writer.shutdown().await;
@@ -337,14 +381,24 @@ async fn cli_storage_management_end_to_end() {
     ));
 
     let parsed_grant = parse_cli_invocation_with_tty(
-        &["sw".into(), "storage".into(), "grant".into(), "/mnt/hdd1/rec".into()],
+        &[
+            "sw".into(),
+            "storage".into(),
+            "grant".into(),
+            "/mnt/hdd1/rec".into(),
+        ],
         false,
     )
     .unwrap();
     assert!(matches!(parsed_grant.cmd, CliCommand::StorageGrant { .. }));
 
     let parsed_uninst = parse_cli_invocation_with_tty(
-        &["sw".into(), "uninstall".into(), "--delete-videos".into(), "-y".into()],
+        &[
+            "sw".into(),
+            "uninstall".into(),
+            "--delete-videos".into(),
+            "-y".into(),
+        ],
         false,
     )
     .unwrap();
@@ -444,8 +498,11 @@ fn seed_sandbox_system_files(root: &std::path::Path) -> SandboxLayout {
 
     fs::write(&layout.service_file, b"[Unit]").unwrap();
     fs::write(layout.service_dropin_dir.join("storage.conf"), b"[Service]").unwrap();
-    fs::write(&layout.sudoers_file, b"swatch ALL=(root) NOPASSWD: /usr/local/bin/swatch storage grant *\n")
-        .unwrap();
+    fs::write(
+        &layout.sudoers_file,
+        b"swatch ALL=(root) NOPASSWD: /usr/local/bin/swatch storage grant *\n",
+    )
+    .unwrap();
     fs::write(&layout.bin_swatch, b"swatch").unwrap();
     fs::write(&layout.bin_sw, b"sw").unwrap();
     fs::write(&layout.bin_swatch_bak, b"bak").unwrap();
@@ -488,7 +545,10 @@ async fn clean_uninstall_sandbox_covers_zero_video_keep_video_and_safe_external_
         assert!(!layout.bin_swatch_bak.exists());
         assert!(!layout.bin_swatch_new.exists());
         assert!(!layout.log_dir.exists());
-        assert!(!layout.data_dir.exists(), "purge-all must wipe data_dir 100%");
+        assert!(
+            !layout.data_dir.exists(),
+            "purge-all must wipe data_dir 100%"
+        );
     }
 
     {
@@ -506,8 +566,14 @@ async fn clean_uninstall_sandbox_covers_zero_video_keep_video_and_safe_external_
         assert!(out.uninstalled);
         assert!(!layout.service_file.exists());
         assert!(!layout.bin_swatch.exists());
-        assert!(layout.data_dir.join("swatch.db").exists(), "--yes alone must keep the database");
-        assert!(layout.log_dir.join("swatch.log").exists(), "--yes alone must keep logs");
+        assert!(
+            layout.data_dir.join("swatch.db").exists(),
+            "--yes alone must keep the database"
+        );
+        assert!(
+            layout.log_dir.join("swatch.log").exists(),
+            "--yes alone must keep logs"
+        );
         assert!(out.preserved_db);
         assert!(out.kept_groups.iter().any(|g| g == "db"));
     }
@@ -567,12 +633,18 @@ async fn clean_uninstall_sandbox_covers_zero_video_keep_video_and_safe_external_
         .unwrap();
 
         let swatch_clip1 = ext_shared.join("cam_1/2026-11-29/seg1.mp4");
-        let swatch_clip2 = ext_shared.join("11111111-2222-3333-4444-555555555555/2026-11-29/seg2.m4s");
+        let swatch_clip2 =
+            ext_shared.join("11111111-2222-3333-4444-555555555555/2026-11-29/seg2.m4s");
         let personal_note = ext_shared.join("notes.txt");
         let personal_photo = ext_shared.join("family/photo.jpg");
         let personal_movie = ext_shared.join("family/birthday.mp4");
 
-        for f in [&swatch_clip1, &swatch_clip2, &personal_photo, &personal_movie] {
+        for f in [
+            &swatch_clip1,
+            &swatch_clip2,
+            &personal_photo,
+            &personal_movie,
+        ] {
             fs::create_dir_all(f.parent().unwrap()).unwrap();
         }
         fs::write(&swatch_clip1, b"swatch-mp4").unwrap();

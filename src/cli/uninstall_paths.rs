@@ -32,7 +32,11 @@ impl UninstallPaths {
         })
     }
 
-    pub fn from_manifest(manifest: InstallManifest, manifest_declared: bool, is_sandbox: bool) -> Self {
+    pub fn from_manifest(
+        manifest: InstallManifest,
+        manifest_declared: bool,
+        is_sandbox: bool,
+    ) -> Self {
         Self {
             manifest,
             manifest_declared,

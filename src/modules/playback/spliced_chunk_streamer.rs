@@ -9,7 +9,9 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::utils::g711_to_flac::{G711ToFlacRemuxer, GopFlacRemuxSpec};
 
-use super::fragment_stream_splicer::{IO_CHUNK_BYTES, PCMA_SILENCE_64K, PCMU_SILENCE_64K, SplicedSegmentPlan};
+use super::fragment_stream_splicer::{
+    IO_CHUNK_BYTES, PCMA_SILENCE_64K, PCMU_SILENCE_64K, SplicedSegmentPlan,
+};
 
 pub type BoxedByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send>>;
 
@@ -41,10 +43,7 @@ struct RangeStreamState {
 
 /// Pass 2 (Full Stream): Streams the complete spliced fMP4 (`init + fragments + mfra`)
 /// without creating temp files or buffering whole clips in RAM.
-pub fn stream_spliced_plan(
-    plan: SplicedSegmentPlan,
-    eof_footer: Option<Bytes>,
-) -> BoxedByteStream {
+pub fn stream_spliced_plan(plan: SplicedSegmentPlan, eof_footer: Option<Bytes>) -> BoxedByteStream {
     let total = plan.total_byte_len;
     if total == 0 {
         return Box::pin(stream::empty());
@@ -192,10 +191,7 @@ pub fn stream_spliced_plan_range(
                 if remaining == 0 {
                     continue;
                 }
-                let need_open = state
-                    .active_file
-                    .as_ref()
-                    .is_none_or(|(p, _)| *p != path);
+                let need_open = state.active_file.as_ref().is_none_or(|(p, _)| *p != path);
                 if need_open {
                     match tokio::fs::File::open(&path).await {
                         Ok(f) => state.active_file = Some((path.clone(), f)),
@@ -255,7 +251,8 @@ pub fn stream_spliced_plan_range(
                         }
                         let mut raw_buf = vec![0u8; spec.raw_audio_bytes];
                         if let Some((_, ref mut file)) = state.active_file {
-                            if let Err(e) = file.seek(SeekFrom::Start(spec.raw_audio_offset)).await {
+                            if let Err(e) = file.seek(SeekFrom::Start(spec.raw_audio_offset)).await
+                            {
                                 return Some((Err(e), state));
                             }
                             if let Err(e) = file.read_exact(&mut raw_buf).await {
@@ -282,4 +279,3 @@ pub fn stream_spliced_plan_range(
         }
     }))
 }
-

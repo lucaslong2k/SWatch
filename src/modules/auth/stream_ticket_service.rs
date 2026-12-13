@@ -85,10 +85,14 @@ impl StreamTicketService {
         now_ms: i64,
     ) -> Result<(String, i64), AppError> {
         if user_id <= 0 {
-            return Err(AppError::Unauthorized("Định danh người dùng không hợp lệ".into()));
+            return Err(AppError::Unauthorized(
+                "Định danh người dùng không hợp lệ".into(),
+            ));
         }
-        if !matches!(role, "admin" | "operator" | "viewer") {
-            return Err(AppError::Forbidden("Vai trò người dùng không hợp lệ".into()));
+        if !matches!(role, "admin" | "operator" | "viewer" | "api_client") {
+            return Err(AppError::Forbidden(
+                "Vai trò người dùng không hợp lệ".into(),
+            ));
         }
         let normalized_scope = normalize_scope_prefix(scope_path_prefix)?;
 
@@ -204,5 +208,48 @@ fn scope_matches(prefix: &str, request_path: &str) -> bool {
         request_path.starts_with(prefix)
     } else {
         request_path == prefix || request_path.starts_with(&format!("{prefix}/"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_client_can_issue_and_consume_scoped_ticket() {
+        let svc = StreamTicketService::new();
+        let (ticket, _) = svc
+            .issue_ticket_at(
+                7,
+                "mobile_user",
+                "api_client",
+                Some(3),
+                Some("/api/v1/streams/12".to_string()),
+                1_000,
+            )
+            .unwrap();
+        assert!(
+            svc.consume_ticket_at(&ticket, "/api/v1/streams/99/mse", 2_000)
+                .is_none()
+        );
+        let (ticket2, _) = svc
+            .issue_ticket_at(
+                7,
+                "mobile_user",
+                "api_client",
+                Some(3),
+                Some("/api/v1/streams/12".to_string()),
+                1_000,
+            )
+            .unwrap();
+        let entry = svc
+            .consume_ticket_at(&ticket2, "/api/v1/streams/12/mse", 2_000)
+            .unwrap();
+        assert_eq!(entry.role, "api_client");
+        assert_eq!(entry.api_key_id, Some(3));
+        assert!(
+            svc.consume_ticket_at(&ticket2, "/api/v1/streams/12/mse", 2_000)
+                .is_none()
+        );
     }
 }

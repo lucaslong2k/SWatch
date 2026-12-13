@@ -21,7 +21,9 @@ use crate::utils::api_response::AppError;
 use crate::utils::crypto_helper::decrypt_secret;
 use crate::utils::http_client::http_get_bytes_with_auth;
 use crate::utils::polygon_math::NormPoint;
-use crate::utils::ssrf_guard::{format_url_host, validate_probe_url};
+use crate::utils::ssrf_guard::{
+    format_url_host, resolve_and_validate_probe_host, validate_probe_url,
+};
 use crate::utils::time_formatter::unix_now_ms;
 
 const SNAPSHOT_TTL_MS: i64 = 2_000;
@@ -48,15 +50,16 @@ async fn fetch_rtsp_mjpeg_snapshot(
             .session_group(group.clone())
             .user_agent("SWatch-NVR/1.0".to_string())
             .teardown(TeardownPolicy::Auto);
-        let mut session = Session::describe(url.clone(), opts)
-            .await
-            .map_err(|e| AppError::BadGateway(format!("Không mở được luồng MJPEG snapshot: {e}")))?;
+        let mut session = Session::describe(url.clone(), opts).await.map_err(|e| {
+            AppError::BadGateway(format!("Không mở được luồng MJPEG snapshot: {e}"))
+        })?;
 
         let jpeg_idx = session
             .streams()
             .iter()
             .position(|s| {
-                matches!(s.media(), "video" | "image") && s.encoding_name().eq_ignore_ascii_case("jpeg")
+                matches!(s.media(), "video" | "image")
+                    && s.encoding_name().eq_ignore_ascii_case("jpeg")
             })
             .ok_or_else(|| {
                 AppError::NotFound("Luồng RTSP không chứa khung hình JPEG/MJPEG".into())
@@ -85,16 +88,22 @@ async fn fetch_rtsp_mjpeg_snapshot(
             if let CodecItem::VideoFrame(vf) = item {
                 let data = vf.into_data();
                 if data.len() > MAX_SNAPSHOT_BYTES {
-                    return Err(AppError::BadGateway("Khung ảnh MJPEG vượt quá giới hạn dung lượng".into()));
+                    return Err(AppError::BadGateway(
+                        "Khung ảnh MJPEG vượt quá giới hạn dung lượng".into(),
+                    ));
                 }
                 if data.len() >= 2 && data[0] == 0xFF && data[1] == 0xD8 {
                     drop(demuxed);
-                    let _ = tokio::time::timeout(Duration::from_millis(500), group.await_teardown()).await;
+                    let _ =
+                        tokio::time::timeout(Duration::from_millis(500), group.await_teardown())
+                            .await;
                     return Ok(Bytes::from(data));
                 }
             }
         }
-        Err(AppError::BadGateway("Không nhận được khung ảnh JPEG nào từ luồng MJPEG".into()))
+        Err(AppError::BadGateway(
+            "Không nhận được khung ảnh JPEG nào từ luồng MJPEG".into(),
+        ))
     };
 
     tokio::time::timeout(timeout, fut)
@@ -102,9 +111,20 @@ async fn fetch_rtsp_mjpeg_snapshot(
         .map_err(|_| AppError::BadGateway("Hết thời gian chờ khung ảnh MJPEG snapshot".into()))?
 }
 
+pub async fn validate_and_resolve_snapshot_url(raw_url: &str) -> Result<Url, AppError> {
+    let url = validate_probe_url(raw_url)?;
+    if let Some(host) = url.host_str() {
+        resolve_and_validate_probe_host(host).await?;
+    }
+    Ok(url)
+}
+
 /// Fetches a raw JPEG snapshot from the camera's HTTP `snapshot_url` or RTSP MJPEG fallback profile
 /// (without privacy masks).
-pub async fn fetch_raw_camera_snapshot(state: &AppState, camera_id: i64) -> Result<Bytes, AppError> {
+pub async fn fetch_raw_camera_snapshot(
+    state: &AppState,
+    camera_id: i64,
+) -> Result<Bytes, AppError> {
     let row = state.pool.read(|conn| {
         conn.query_row(
             "SELECT snapshot_url, brand, ip_address, rtsp_port, username, password_enc FROM cameras WHERE id = ?1",
@@ -146,7 +166,7 @@ pub async fn fetch_raw_camera_snapshot(state: &AppState, camera_id: i64) -> Resu
         }
     };
 
-    let url = validate_probe_url(&effective_url_raw)?;
+    let url = validate_and_resolve_snapshot_url(&effective_url_raw).await?;
     let bytes = match url.scheme() {
         "http" | "https" => {
             http_get_bytes_with_auth(
@@ -173,9 +193,10 @@ pub async fn fetch_raw_camera_snapshot(state: &AppState, camera_id: i64) -> Resu
                 Ok(jpg) => jpg,
                 Err(err) => {
                     if coord.primary_online.load(Ordering::Relaxed) {
-                        coord
-                            .sub_unavailable_until_ms
-                            .store(unix_now_ms() + SUB_UNAVAILABLE_COOLDOWN_MS, Ordering::Relaxed);
+                        coord.sub_unavailable_until_ms.store(
+                            unix_now_ms() + SUB_UNAVAILABLE_COOLDOWN_MS,
+                            Ordering::Relaxed,
+                        );
                     }
                     return Err(err);
                 }
@@ -190,7 +211,9 @@ pub async fn fetch_raw_camera_snapshot(state: &AppState, camera_id: i64) -> Resu
     };
 
     if bytes.is_empty() {
-        return Err(AppError::BadGateway("Camera trả về ảnh snapshot rỗng".into()));
+        return Err(AppError::BadGateway(
+            "Camera trả về ảnh snapshot rỗng".into(),
+        ));
     }
     Ok(bytes)
 }
@@ -210,6 +233,9 @@ pub async fn fetch_camera_snapshot(state: &AppState, camera_id: i64) -> Result<B
 
     let cam_lock = {
         let mut locks = state.snapshot_locks.lock().await;
+        if locks.len() > 64 {
+            locks.retain(|_, v| Arc::strong_count(v) > 1);
+        }
         Arc::clone(
             locks
                 .entry(camera_id)
@@ -241,7 +267,9 @@ pub async fn fetch_camera_snapshot(state: &AppState, camera_id: i64) -> Result<B
     let bytes = if privacy_masks.is_empty() {
         raw_bytes
     } else {
-        apply_privacy_masks_to_jpeg(&raw_bytes, &privacy_masks)?
+        tokio::task::spawn_blocking(move || apply_privacy_masks_to_jpeg(&raw_bytes, &privacy_masks))
+            .await
+            .map_err(|e| AppError::Internal(format!("Lỗi tác vụ đóng dấu vùng riêng tư: {e}")))??
     };
 
     state
@@ -251,4 +279,50 @@ pub async fn fetch_camera_snapshot(state: &AppState, camera_id: i64) -> Result<B
         .insert(camera_id, (unix_now_ms(), bytes.clone()));
 
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_and_resolve_snapshot_url;
+
+    #[tokio::test]
+    async fn snapshot_url_validation_resolves_dns_and_blocks_ssrf_targets() {
+        assert!(
+            validate_and_resolve_snapshot_url("http://192.168.1.50/snap.jpg")
+                .await
+                .is_ok()
+        );
+        assert!(
+            validate_and_resolve_snapshot_url("rtsp://10.20.30.1:554/stream8")
+                .await
+                .is_ok()
+        );
+
+        assert!(
+            validate_and_resolve_snapshot_url("http://127.0.0.1/snap.jpg")
+                .await
+                .is_err()
+        );
+        assert!(
+            validate_and_resolve_snapshot_url("http://169.254.169.254/latest/meta-data")
+                .await
+                .is_err()
+        );
+        assert!(
+            validate_and_resolve_snapshot_url("http://8.8.8.8/snap.jpg")
+                .await
+                .is_err()
+        );
+        assert!(
+            validate_and_resolve_snapshot_url("http://localhost/snap.jpg")
+                .await
+                .is_err()
+        );
+        // Must execute async DNS resolution and fail rather than accepting arbitrary hostnames syntactically
+        assert!(
+            validate_and_resolve_snapshot_url("http://nonexistent-ssrf-check.invalid/snap.jpg")
+                .await
+                .is_err()
+        );
+    }
 }

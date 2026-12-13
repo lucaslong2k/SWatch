@@ -40,6 +40,8 @@ function MiniSparkline({ values, color = '#10b981', maxVal = 100 }) {
 export function HealthPage() {
   const isAdmin = authUser.value?.user?.role === 'admin';
   const [samples, setSamples] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [scanning, setScanning] = useState(false);
   const [lowBatPct, setLowBatPct] = useState('10');
   const [ecoAuto, setEcoAuto] = useState(true);
@@ -47,11 +49,14 @@ export function HealthPage() {
   const [savingSettings, setSavingSettings] = useState(false);
 
   const loadAll = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
-      const [, histRes] = await Promise.all([
-        refreshHardwareHealth(),
+      const [hwRes, histRes] = await Promise.all([
+        apiRequest('/api/v1/health/hardware'),
         apiRequest('/api/v1/health/history?hours=24'),
       ]);
+      hardwareHealth.value = hwRes;
       setSamples(histRes?.samples || []);
       if (isAdmin) {
         const s = await apiRequest('/api/v1/settings');
@@ -62,16 +67,24 @@ export function HealthPage() {
         }
       }
     } catch (err) {
+      setLoadError(err.message);
       pushToast(err.message, 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
     loadAll();
-    return startVisibilityAwareInterval(refreshHardwareHealth, 15000, {
-      runImmediately: false,
-      refreshOnVisible: true,
-    });
+    return startVisibilityAwareInterval(
+      () => {
+        apiRequest('/api/v1/health/history?hours=24')
+          .then((histRes) => setSamples(histRes?.samples || []))
+          .catch(() => {});
+      },
+      30000,
+      { runImmediately: false, refreshOnVisible: true },
+    );
   }, []);
 
   const handleSmartScan = async () => {
@@ -159,6 +172,28 @@ export function HealthPage() {
           )}
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadAll}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t.value('retryBtn')}
+          </button>
+        </div>
+      )}
+
+      {loading && !hardwareHealth.value && (
+        <div class="p-6 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] text-xs text-slate-500">
+          {t.value('loadingLabel')}
+        </div>
+      )}
 
       {/* Top hardware status cards */}
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">

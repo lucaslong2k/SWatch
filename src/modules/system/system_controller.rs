@@ -10,9 +10,7 @@ use serde_json::json;
 
 use crate::app_state::AppState;
 use crate::cli::cli_config_ops::validate_public_setting_kv;
-use crate::config::app_config::{
-    SystemSettingsDto, WatchdogSettingsCache, read_system_settings,
-};
+use crate::config::app_config::{SystemSettingsDto, WatchdogSettingsCache, read_system_settings};
 use crate::config::config_backup_service::{
     ConfigBackupEnvelope, RestoreSummaryDto, export_config_backup, restore_config_backup,
 };
@@ -24,7 +22,9 @@ use crate::middlewares::trusted_proxy_extractor::parse_trusted_proxies;
 use crate::modules::cameras::camera_service::{
     CameraDto, list_cameras, start_all_enabled_cameras, stop_all_camera_workers,
 };
-use crate::modules::storage::storage_controller::{StorageVolumeDto, list_volumes_with_health};
+use crate::modules::storage::storage_controller::{
+    StorageVolumeDto, list_volumes_with_health, redact_volumes_for_role,
+};
 use crate::utils::api_response::{ApiResponse, ApiResult, AppError};
 use crate::utils::executable_finder::find_in_path;
 use crate::utils::time_formatter::unix_now_ms;
@@ -168,15 +168,14 @@ fn validate_udp_port_range(raw: &str) -> Result<(u16, u16), AppError> {
     Ok((start, end))
 }
 
-pub async fn handle_health(State(state): State<AppState>) -> Result<Json<HealthCheckDto>, AppError> {
+pub async fn handle_health(
+    State(state): State<AppState>,
+) -> Result<Json<HealthCheckDto>, AppError> {
     let schema_version = state
         .pool
         .read(current_schema_version)
         .map_err(|e| AppError::ServiceUnavailable(format!("Cơ sở dữ liệu chưa sẵn sàng: {e}")))?;
-    let uptime_secs = unix_now_ms()
-        .saturating_sub(state.started_at_ms)
-        .max(0) as u64
-        / 1_000;
+    let uptime_secs = unix_now_ms().saturating_sub(state.started_at_ms).max(0) as u64 / 1_000;
     Ok(Json(HealthCheckDto {
         status: "ok",
         version: CURRENT_VERSION.to_string(),
@@ -211,7 +210,8 @@ pub async fn handle_overview(
 ) -> ApiResult<SystemOverviewDto> {
     let hardware = HardwareProfile::cached();
     let cameras = list_cameras(&state, &user).await?;
-    let volumes = list_volumes_with_health(&state)?;
+    let mut volumes = list_volumes_with_health(&state)?;
+    redact_volumes_for_role(&mut volumes, user.is_admin());
     let (total_segments, recovered_segments, offsite_s3_enabled): (i64, i64, bool) =
         state.pool.read(|conn| {
             let total: i64 =
@@ -231,7 +231,12 @@ pub async fn handle_overview(
 
     let total_bitrate_kbps: u64 = cameras
         .iter()
-        .map(|c| c.runtime.as_ref().map(|r| r.bitrate_bps / 1000).unwrap_or(0))
+        .map(|c| {
+            c.runtime
+                .as_ref()
+                .map(|r| r.bitrate_bps / 1000)
+                .unwrap_or(0)
+        })
         .sum();
     let storage_total_bytes: u64 = volumes.iter().map(|v| v.total_bytes).sum();
     let storage_used_bytes: u64 = volumes
@@ -245,11 +250,10 @@ pub async fn handle_overview(
         0.0
     };
 
-    let go2rtc_whep_available =
-        crate::modules::ingest::go2rtc_bridge::is_go2rtc_whep_available(
-            &state.pool,
-            &state.master_enc_key,
-        );
+    let go2rtc_whep_available = crate::modules::ingest::go2rtc_bridge::is_go2rtc_whep_available(
+        &state.pool,
+        &state.master_enc_key,
+    );
 
     Ok(ApiResponse::ok(
         SystemOverviewDto {
@@ -281,8 +285,8 @@ pub async fn handle_export_config_backup(
 ) -> Result<Response, AppError> {
     ensure_admin(&user)?;
     let envelope = export_config_backup(&state)?;
-    let json_bytes = serde_json::to_vec_pretty(&envelope)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let json_bytes =
+        serde_json::to_vec_pretty(&envelope).map_err(|e| AppError::Internal(e.to_string()))?;
 
     log_audit_event(
         &state.writer,
@@ -319,10 +323,7 @@ pub async fn handle_restore_config_backup(
     let summary = restore_config_backup(&state, Some(&user), envelope).await?;
     let _ = start_all_enabled_cameras(&state).await;
 
-    Ok(ApiResponse::ok(
-        summary,
-        "Khôi phục cấu hình thành công",
-    ))
+    Ok(ApiResponse::ok(summary, "Khôi phục cấu hình thành công"))
 }
 
 pub async fn handle_get_settings(
@@ -367,7 +368,9 @@ pub async fn handle_update_settings(
         .map(|v| v.clamp(10, 600));
     let rotate_changed = rotate_secs.is_some_and(|v| v != prev_settings.default_rotate_secs);
     let port = req.server_port.map(|v| v.clamp(1024, 65535));
-    let alert_mode = req.alert_mode.filter(|m| matches!(m.as_str(), "home" | "away" | "night"));
+    let alert_mode = req
+        .alert_mode
+        .filter(|m| matches!(m.as_str(), "home" | "away" | "night"));
     let low_battery_pct = req.low_battery_pct.map(|v| v.clamp(5, 50));
     let eco_mode_auto = req.eco_mode_auto;
     let health_retention_days = req.health_retention_days.map(|v| v.clamp(1, 90));
@@ -546,26 +549,23 @@ pub async fn handle_list_audit_logs(
     let page = q.page.unwrap_or(1).max(1);
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = (page - 1) * limit;
-    let cat_filter = q
-        .category
-        .filter(|c| !c.is_empty() && c != "all" && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    let cat_filter = q.category.filter(|c| {
+        !c.is_empty() && c != "all" && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    });
 
     let (total, items) = state.pool.read(|conn| {
-        let where_clause = match cat_filter {
-            Some(ref cat) => format!("WHERE category = '{cat}'"),
-            None => String::new(),
-        };
         let total: i64 = conn.query_row(
-            &format!("SELECT COUNT(*) FROM audit_logs {where_clause}"),
-            [],
+            "SELECT COUNT(*) FROM audit_logs WHERE (?1 IS NULL OR category = ?1)",
+            params![cat_filter],
             |r| r.get(0),
         )?;
-        let mut stmt = conn.prepare(&format!(
+        let mut stmt = conn.prepare(
             "SELECT id, user_id, username, category, action, target_id, client_ip, details_json, created_at \
-             FROM audit_logs {where_clause} ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2"
-        ))?;
+             FROM audit_logs WHERE (?1 IS NULL OR category = ?1) \
+             ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
+        )?;
         let rows = stmt
-            .query_map(params![limit, offset], |r| {
+            .query_map(params![cat_filter, limit, offset], |r| {
                 Ok(AuditLogItemDto {
                     id: r.get(0)?,
                     user_id: r.get(1)?,

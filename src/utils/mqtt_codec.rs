@@ -57,8 +57,14 @@ pub enum MqttStream {
 impl MqttStream {
     pub async fn write_all(&mut self, buf: &[u8]) -> Result<(), String> {
         match self {
-            Self::Plain(s) => s.write_all(buf).await.map_err(|e| format!("MQTT write: {e}")),
-            Self::Tls(s) => s.write_all(buf).await.map_err(|e| format!("MQTT TLS write: {e}")),
+            Self::Plain(s) => s
+                .write_all(buf)
+                .await
+                .map_err(|e| format!("MQTT write: {e}")),
+            Self::Tls(s) => s
+                .write_all(buf)
+                .await
+                .map_err(|e| format!("MQTT TLS write: {e}")),
         }
     }
 
@@ -148,9 +154,9 @@ pub async fn probe_mqtt_connack(
             let _ = stream.write_all(&encode_disconnect_packet()).await;
             Ok((unix_now_ms() - started).max(0) as u64)
         }
-        MqttPacket::ConnAck { return_code, .. } => {
-            Err(format!("MQTT broker từ chối kết nối (CONNACK code {return_code})"))
-        }
+        MqttPacket::ConnAck { return_code, .. } => Err(format!(
+            "MQTT broker từ chối kết nối (CONNACK code {return_code})"
+        )),
         other => Err(format!("Phản hồi MQTT không phải CONNACK: {other:?}")),
     }
 }
@@ -433,7 +439,9 @@ mod tests {
         tokio::spawn(async move {
             let _ = server.write_all(&pkt).await;
         });
-        let decoded = read_mqtt_packet(&mut client).await.expect("read big publish");
+        let decoded = read_mqtt_packet(&mut client)
+            .await
+            .expect("read big publish");
         match decoded {
             MqttPacket::Publish { topic, payload, .. } => {
                 assert_eq!(topic, "swatch/cam/1/snapshot");

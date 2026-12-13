@@ -74,11 +74,8 @@ impl PreRecordRingBuffer {
         let clamped_pct = ram_limit_pct.clamp(5, 80);
         let safe_ram_mb = ram_total_mb.max(128);
         let cap = max_complete_gops.map(|v| v.max(1));
-        let budget_bytes = compute_prerecord_budget_bytes(
-            safe_ram_mb,
-            clamped_pct,
-            active_events_only_cams,
-        );
+        let budget_bytes =
+            compute_prerecord_budget_bytes(safe_ram_mb, clamped_pct, active_events_only_cams);
         Self {
             target_duration_ms: (target_secs.clamp(2, 60) as i64) * 1_000,
             min_gops: if cap == Some(1) { 1 } else { DEFAULT_MIN_GOPS },

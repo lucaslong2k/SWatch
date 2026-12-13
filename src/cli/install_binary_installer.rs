@@ -107,16 +107,29 @@ mod tests {
         let source = dir.path().join("source");
         fs::write(&source, b"v1").unwrap();
         let mut undo = UndoStack::new();
-        assert_eq!(installer.install(&source, &mut undo).unwrap(), BinaryAction::Installed);
-        assert_eq!(installer.install(&source, &mut undo).unwrap(), BinaryAction::Unchanged);
+        assert_eq!(
+            installer.install(&source, &mut undo).unwrap(),
+            BinaryAction::Installed
+        );
+        assert_eq!(
+            installer.install(&source, &mut undo).unwrap(),
+            BinaryAction::Unchanged
+        );
         assert!(installer.link_short_name(&mut undo).unwrap());
         assert!(!installer.link_short_name(&mut undo).unwrap());
 
         fs::write(&source, b"v2").unwrap();
-        assert_eq!(installer.install(&source, &mut undo).unwrap(), BinaryAction::Installed);
+        assert_eq!(
+            installer.install(&source, &mut undo).unwrap(),
+            BinaryAction::Installed
+        );
         assert_eq!(fs::read(&paths.prev_binary_path).unwrap(), b"v1");
         assert_eq!(fs::read(&paths.binary_path).unwrap(), b"v2");
-        let mode = fs::metadata(&paths.binary_path).unwrap().permissions().mode() & 0o777;
+        let mode = fs::metadata(&paths.binary_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(mode, 0o755);
 
         let outcomes = undo.rollback();

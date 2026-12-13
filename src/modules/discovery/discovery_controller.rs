@@ -368,7 +368,12 @@ pub async fn handle_test_onvif_events(
     let username = req.username.as_deref().unwrap_or("");
     let password = req.password.as_deref().unwrap_or("");
 
-    let endpoint = if let Some(ex) = req.events_xaddr.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let endpoint = if let Some(ex) = req
+        .events_xaddr
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         ex.to_string()
     } else if let Some(raw_ip) = req.ip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let (safe_host, _resolved_ips) = resolve_and_validate_probe_host(raw_ip).await?;
@@ -384,7 +389,8 @@ pub async fn handle_test_onvif_events(
         }
         let fallback_port = candidate_ports.first().copied().unwrap_or(80);
         let host_fmt = format_url_host(&safe_host);
-        found_xaddr.unwrap_or_else(|| format!("http://{host_fmt}:{fallback_port}/onvif/event_service"))
+        found_xaddr
+            .unwrap_or_else(|| format!("http://{host_fmt}:{fallback_port}/onvif/event_service"))
     } else {
         return Err(AppError::BadRequest(
             "Cần cung cấp events_xaddr hoặc địa chỉ IP camera để kiểm tra ONVIF Events".into(),

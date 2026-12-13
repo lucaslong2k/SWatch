@@ -10,11 +10,7 @@ const fn compute_alaw_sample(mut alaw: u8) -> i16 {
     if exponent > 1 {
         t <<= exponent - 1;
     }
-    if sign != 0 {
-        t as i16
-    } else {
-        -(t as i16)
-    }
+    if sign != 0 { t as i16 } else { -(t as i16) }
 }
 
 const fn compute_ulaw_sample(mut ulaw: u8) -> i16 {
@@ -24,11 +20,7 @@ const fn compute_ulaw_sample(mut ulaw: u8) -> i16 {
     let mantissa = (ulaw & 0x0F) as i32;
     let mut t = ((mantissa << 3) + 0x84) << exponent;
     t -= 0x84;
-    if sign != 0 {
-        -(t as i16)
-    } else {
-        t as i16
-    }
+    if sign != 0 { -(t as i16) } else { t as i16 }
 }
 
 const fn build_alaw_table() -> [i16; 256] {

@@ -113,38 +113,8 @@ pub async fn get_or_start_hls_buffer(
         }
     }
 
-    let mut sub = subscribe_camera_stream(state, camera_id, &key_kind).await?;
+    let sub = subscribe_camera_stream(state, camera_id, &key_kind).await?;
     let effective_kind = sub.stream_kind.clone();
-    {
-        let map = state.hls_buffers.lock().await;
-        if let Some(existing) = map.get(&(camera_id, effective_kind.clone()))
-            && !existing.is_stopped()
-        {
-            existing.touch();
-            return Ok((Arc::clone(existing), effective_kind));
-        }
-    }
-
-    // Determine initial codec (wait briefly if secondary RTSP socket is still negotiating).
-    let mut initial_codec: Option<StreamCodecInfo> = sub.codec.take();
-    if initial_codec.is_none() {
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(4);
-        loop {
-            tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => break,
-                res = sub.rx.recv() => match res {
-                    Ok(pkt) => {
-                        if let Some(ref c) = pkt.codec_info {
-                            initial_codec = Some(c.as_ref().clone());
-                            break;
-                        }
-                    }
-                    Err(RecvError::Lagged(_)) => continue,
-                    Err(RecvError::Closed) => break,
-                }
-            }
-        }
-    }
 
     let buffer = Arc::new(HlsStreamBuffer {
         inner: Mutex::new(HlsBufferInner {
@@ -156,16 +126,32 @@ pub async fn get_or_start_hls_buffer(
         stopped: AtomicBool::new(false),
     });
 
+    {
+        let mut map = state.hls_buffers.lock().await;
+        if let Some(existing) = map.get(&(camera_id, effective_kind.clone()))
+            && !existing.is_stopped()
+        {
+            existing.touch();
+            return Ok((Arc::clone(existing), effective_kind));
+        }
+        map.insert((camera_id, effective_kind.clone()), Arc::clone(&buffer));
+    }
+
+    let mut sub = sub;
+    let initial_codec: Option<StreamCodecInfo> = sub.codec.take();
     if let Some(codec) = initial_codec {
         let mut muxer = Fmp4LiveMuxer::new(codec.clone());
         buffer.set_init_segment(muxer.init_segment());
         let mut last_pts = None;
+        let mut last_audio_pts = None;
         for pkt in &sub.prerecord {
             if let Some((frag, dur)) = muxer.push_packet_gop(pkt) {
                 buffer.push_segment(frag, dur);
             }
             if pkt.track == PacketTrack::Video {
                 last_pts = Some(pkt.pts_90k);
+            } else {
+                last_audio_pts = Some(pkt.pts_90k);
             }
         }
 
@@ -173,7 +159,17 @@ pub async fn get_or_start_hls_buffer(
         let state_c = state.clone();
         let kind_c = effective_kind.clone();
         tokio::spawn(async move {
-            run_hls_follower(state_c, camera_id, kind_c, buf_c, sub, muxer, last_pts).await;
+            run_hls_follower(
+                state_c,
+                camera_id,
+                kind_c,
+                buf_c,
+                sub,
+                muxer,
+                last_pts,
+                last_audio_pts,
+            )
+            .await;
         });
     } else {
         let buf_c = Arc::clone(&buffer);
@@ -183,12 +179,6 @@ pub async fn get_or_start_hls_buffer(
             wait_and_run_hls_follower(state_c, camera_id, kind_c, buf_c, sub).await;
         });
     }
-
-    state
-        .hls_buffers
-        .lock()
-        .await
-        .insert((camera_id, effective_kind.clone()), Arc::clone(&buffer));
 
     Ok((buffer, effective_kind))
 }
@@ -225,9 +215,10 @@ async fn wait_and_run_hls_follower(
     };
     let muxer = Fmp4LiveMuxer::new(codec);
     buf.set_init_segment(muxer.init_segment());
-    run_hls_follower(state, camera_id, kind, buf, sub, muxer, None).await;
+    run_hls_follower(state, camera_id, kind, buf, sub, muxer, None, None).await;
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_hls_follower(
     state: AppState,
     camera_id: i64,
@@ -236,6 +227,7 @@ async fn run_hls_follower(
     mut sub: crate::modules::cameras::camera_service::LiveStreamSubscription,
     mut muxer: Fmp4LiveMuxer,
     mut last_pts: Option<i64>,
+    mut last_audio_pts: Option<i64>,
 ) {
     let _viewer_guard = sub.viewer_guard;
     let mut active_fingerprint = muxer.codec().param_fingerprint.clone();
@@ -260,6 +252,7 @@ async fn run_hls_follower(
                     if epoch_changed || pts_reset {
                         muxer.discard_pending_for_resync();
                         last_pts = None;
+                        last_audio_pts = None;
                         active_epoch = Some(pkt.session_epoch);
                         awaiting_keyframe = true;
                     } else if active_epoch.is_none() {
@@ -269,6 +262,12 @@ async fn run_hls_follower(
                     if let Some(prev) = last_pts
                         && pkt.track == PacketTrack::Video
                         && pkt.pts_90k <= prev
+                    {
+                        continue;
+                    }
+                    if let Some(prev_a) = last_audio_pts
+                        && pkt.track == PacketTrack::Audio
+                        && pkt.pts_90k <= prev_a
                     {
                         continue;
                     }
@@ -290,6 +289,8 @@ async fn run_hls_follower(
                     }
                     if pkt.track == PacketTrack::Video {
                         last_pts = Some(pkt.pts_90k);
+                    } else {
+                        last_audio_pts = Some(pkt.pts_90k);
                     }
                     if let Some((frag, dur)) = muxer.push_packet_gop(&pkt) {
                         buf.push_segment(frag, dur);
@@ -298,6 +299,7 @@ async fn run_hls_follower(
                 Err(RecvError::Lagged(_)) => {
                     muxer.discard_pending_for_resync();
                     last_pts = None;
+                    last_audio_pts = None;
                     awaiting_keyframe = true;
                 }
                 Err(RecvError::Closed) => break,
@@ -309,7 +311,10 @@ async fn run_hls_follower(
     state.hls_buffers.lock().await.remove(&(camera_id, kind));
 }
 
-pub fn build_playlist_from_buffer(buf: &HlsStreamBuffer, stream_kind: &str) -> Result<String, AppError> {
+pub fn build_playlist_from_buffer(
+    buf: &HlsStreamBuffer,
+    stream_kind: &str,
+) -> Result<String, AppError> {
     buf.touch();
     let guard = buf
         .inner
@@ -323,7 +328,12 @@ pub fn build_playlist_from_buffer(buf: &HlsStreamBuffer, stream_kind: &str) -> R
         .max()
         .unwrap_or(2)
         .max(2);
-    Ok(render_m3u8_playlist(target_dur, media_seq, stream_kind, &segs))
+    Ok(render_m3u8_playlist(
+        target_dur,
+        media_seq,
+        stream_kind,
+        &segs,
+    ))
 }
 
 pub fn read_hls_init(buf: &HlsStreamBuffer) -> Result<Bytes, AppError> {

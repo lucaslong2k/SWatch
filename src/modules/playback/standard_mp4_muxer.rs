@@ -52,7 +52,9 @@ struct ParsedTrunTrack {
 /// Converts an existing two-pass `SplicedSegmentPlan` (fMP4 fragment plan) into a Standard
 /// Unfragmented MP4 (`ftyp + moov(stsd/stts/stss/stsc/stsz/co64) + mdat`, zero `mvex`/`moof`)
 /// using zero temporary files and reusing `spliced_chunk_streamer` for bounded 64 KiB streaming.
-pub fn convert_plan_to_standard_mp4(mut plan: SplicedSegmentPlan) -> Result<SplicedSegmentPlan, AppError> {
+pub fn convert_plan_to_standard_mp4(
+    mut plan: SplicedSegmentPlan,
+) -> Result<SplicedSegmentPlan, AppError> {
     let tmpl = parse_init_tracks(&plan.init_segment)?;
 
     let mut video_sizes: Vec<u32> = Vec::new();
@@ -62,10 +64,7 @@ pub fn convert_plan_to_standard_mp4(mut plan: SplicedSegmentPlan) -> Result<Spli
     let mut video_chunk_rel_offsets: Vec<u64> = Vec::new();
     let mut total_video_ticks = 0u64;
 
-    let audio_is_raw_g711 = matches!(
-        tmpl.audio_fourcc.as_ref(),
-        Some(b"alaw") | Some(b"ulaw")
-    );
+    let audio_is_raw_g711 = matches!(tmpl.audio_fourcc.as_ref(), Some(b"alaw") | Some(b"ulaw"));
     let mut audio_sizes: Vec<u32> = Vec::new();
     let mut audio_stts: Vec<(u32, u32)> = Vec::new();
     let mut audio_chunk_counts: Vec<u32> = Vec::new();
@@ -220,15 +219,9 @@ pub async fn build_standard_mp4_response(
     as_attachment: bool,
     req_headers: Option<&HeaderMap>,
 ) -> Result<Response, AppError> {
-    let fmp4_plan = build_splice_plan_with_policy(
-        state,
-        camera_id,
-        from_ms,
-        to_ms,
-        stream_type,
-        audio_policy,
-    )
-    .await?;
+    let fmp4_plan =
+        build_splice_plan_with_policy(state, camera_id, from_ms, to_ms, stream_type, audio_policy)
+            .await?;
     let plan = convert_plan_to_standard_mp4(fmp4_plan)?;
 
     let video_codec = plan.video_codec.clone();
@@ -492,8 +485,8 @@ fn build_standard_moov(
         // Audio Track (track_id = 2)
         if has_audio && let Some(ref audio_entry) = tmpl.audio_stsd_entry {
             let audio_ts = tmpl.audio_timescale.max(8_000);
-            let audio_movie_dur = ((total_audio_ticks as u128 * u128::from(video_ts))
-                / u128::from(audio_ts)) as u64;
+            let audio_movie_dur =
+                ((total_audio_ticks as u128 * u128::from(video_ts)) / u128::from(audio_ts)) as u64;
             put_box!(&mut buf, b"trak", {
                 put_box!(&mut buf, b"tkhd", {
                     buf.put_u8(1);
@@ -692,8 +685,7 @@ fn parse_init_tracks(init_bytes: &[u8]) -> Result<InitTrackTemplate, AppError> {
                 if stsd.len() < 16 {
                     return None;
                 }
-                let esz =
-                    u32::from_be_bytes([stsd[8], stsd[9], stsd[10], stsd[11]]) as usize;
+                let esz = u32::from_be_bytes([stsd[8], stsd[9], stsd[10], stsd[11]]) as usize;
                 if esz < 8 || 8 + esz > stsd.len() {
                     return None;
                 }

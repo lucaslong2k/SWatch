@@ -277,8 +277,7 @@ async fn probe_rtsp_path(
     password: &str,
     timeout: Duration,
 ) -> (PathProbeStatus, Option<String>) {
-    let Some((code, www_auth)) =
-        send_rtsp_describe(url_host, ip, port, path, None, timeout).await
+    let Some((code, www_auth)) = send_rtsp_describe(url_host, ip, port, path, None, timeout).await
     else {
         return (PathProbeStatus::Other, None);
     };

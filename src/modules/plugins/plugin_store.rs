@@ -199,7 +199,10 @@ pub fn list_plugins(state: &AppState) -> Result<Vec<PluginDto>, AppError> {
         .collect()
 }
 
-pub fn get_plugin_decrypted(state: &AppState, plugin_id: i64) -> Result<PluginRowDecrypted, AppError> {
+pub fn get_plugin_decrypted(
+    state: &AppState,
+    plugin_id: i64,
+) -> Result<PluginRowDecrypted, AppError> {
     let raw = state.pool.read(|conn| {
         conn.query_row(
             "SELECT id, name, plugin_type, endpoint_url, config_enc_json, max_fps, timeout_ms, \

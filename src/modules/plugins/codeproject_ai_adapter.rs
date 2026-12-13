@@ -214,12 +214,18 @@ impl EventDetectorPlugin for CodeProjectAiAdapter {
         let mut last_err = String::from("Không thể kết nối tới AI server");
 
         for probe_url in candidates {
-            match send_http_request(Method::GET, &probe_url, &headers, Vec::new(), self.timeout).await {
+            match send_http_request(Method::GET, &probe_url, &headers, Vec::new(), self.timeout)
+                .await
+            {
                 Ok(resp) if resp.status.is_success() => {
                     let latency_ms = started.elapsed().as_millis() as u64;
                     let detail = serde_json::from_str::<Value>(&resp.body)
                         .ok()
-                        .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(ToString::to_string))
+                        .and_then(|v| {
+                            v.get("message")
+                                .and_then(|m| m.as_str())
+                                .map(ToString::to_string)
+                        })
                         .unwrap_or_else(|| format!("OK ({probe_url})"));
                     return Ok(PluginHealth {
                         healthy: true,

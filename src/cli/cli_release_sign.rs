@@ -90,11 +90,10 @@ fn parse_release_sign_args(args: &[String]) -> Result<ReleaseSignArgs, CliError>
             "--base-url" => out.base_url = Some(take("--base-url")?),
             "--min-schema" => {
                 let raw = take("--min-schema")?;
-                let parsed = raw
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|v| *v > 0)
-                    .ok_or_else(|| CliError::usage(format!("--min-schema không hợp lệ: {raw}")))?;
+                let parsed =
+                    raw.parse::<u32>().ok().filter(|v| *v > 0).ok_or_else(|| {
+                        CliError::usage(format!("--min-schema không hợp lệ: {raw}"))
+                    })?;
                 out.min_schema = Some(parsed);
             }
             "--changelog-vi" => out.changelog_vi = take("--changelog-vi")?,
@@ -149,12 +148,16 @@ fn load_signing_seed(parsed: &ReleaseSignArgs) -> Result<String, CliError> {
     })?;
     let trimmed = raw.trim().to_string();
     if trimmed.is_empty() {
-        return Err(CliError::general(format!("Biến môi trường {env_name} rỗng")));
+        return Err(CliError::general(format!(
+            "Biến môi trường {env_name} rỗng"
+        )));
     }
     Ok(trimmed)
 }
 
-fn resolve_arch_binaries(parsed: &ReleaseSignArgs) -> Result<BTreeMap<&'static str, PathBuf>, CliError> {
+fn resolve_arch_binaries(
+    parsed: &ReleaseSignArgs,
+) -> Result<BTreeMap<&'static str, PathBuf>, CliError> {
     let mut map: BTreeMap<&'static str, PathBuf> = BTreeMap::new();
     let dir_candidate = parsed.binaries_dir.clone().or_else(|| {
         (parsed.positionals.len() == 1)
@@ -280,7 +283,12 @@ pub fn run_release_sign_command(args: &[String], json_output: bool) -> Result<St
         }
 
         sum_lines.push(format!("{sha256}  {filename}"));
-        canonical_rows.push((arch.to_string(), asset_url.clone(), size_bytes, sha256.clone()));
+        canonical_rows.push((
+            arch.to_string(),
+            asset_url.clone(),
+            size_bytes,
+            sha256.clone(),
+        ));
         assets.insert(
             arch.to_string(),
             SignedAsset {

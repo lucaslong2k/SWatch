@@ -78,3 +78,59 @@ export function unmuteVideoElement(videoEl, setAutoplayMuted, companionAudioEl =
     companionAudioEl.play?.().catch(() => {});
   }
 }
+
+export function syncCompanionAudio(audioEl, videoEl, action, fallbackSpeed = 1) {
+  if (!audioEl || !videoEl) return;
+  if (action === 'play') {
+    if (Math.abs((audioEl.currentTime || 0) - (videoEl.currentTime || 0)) > 0.2) {
+      audioEl.currentTime = videoEl.currentTime || 0;
+    }
+    audioEl.playbackRate = videoEl.playbackRate || fallbackSpeed;
+    audioEl.muted = videoEl.muted;
+    audioEl.volume = videoEl.volume;
+    audioEl.play?.().catch(() => {});
+  } else if (action === 'pause') {
+    audioEl.pause?.();
+  } else if (action === 'seek') {
+    audioEl.currentTime = videoEl.currentTime || 0;
+  } else if (action === 'volume') {
+    audioEl.muted = videoEl.muted;
+    audioEl.volume = videoEl.volume;
+  } else if (action === 'rate') {
+    audioEl.playbackRate = videoEl.playbackRate || fallbackSpeed;
+  }
+}
+
+export async function probePlaybackVideoError({
+  failedUrl,
+  errorCode,
+  hevcMayBeUnsupported = false,
+  isCurrentUrl = () => true,
+  translate,
+  fetchImpl = typeof fetch === 'function' ? fetch : null,
+}) {
+  if (hevcMayBeUnsupported) {
+    return translate('playbackHevcUnsupportedHint');
+  }
+  if (failedUrl && fetchImpl) {
+    try {
+      const resp = await fetchImpl(failedUrl, {
+        headers: { Range: 'bytes=0-63' },
+        credentials: 'include',
+      });
+      if (!isCurrentUrl()) return null;
+      if (resp.status === 404) {
+        return translate('playbackSegmentMissingHint');
+      }
+      const codecHeader = (resp.headers.get('X-SWatch-Video-Codec') || '').toLowerCase();
+      if (codecHeader === 'h265' || codecHeader === 'hevc') {
+        return translate('playbackHevcUnsupportedHint');
+      }
+    } catch {
+      if (!isCurrentUrl()) return null;
+    }
+  }
+  return translate('playbackDecodeErrorHint', {
+    code: `MEDIA_ERR_${errorCode || 'DECODE'}`,
+  });
+}

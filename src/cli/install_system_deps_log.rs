@@ -53,7 +53,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(SYSTEM_DEPS_FILE);
         append_system_dep(&file, "tzdata", "apt-get install tzdata", "múi giờ").unwrap();
-        append_system_dep(&file, "ca-certificates", "apt-get install ca-certificates", "TLS").unwrap();
+        append_system_dep(
+            &file,
+            "ca-certificates",
+            "apt-get install ca-certificates",
+            "TLS",
+        )
+        .unwrap();
         let content = fs::read_to_string(&file).unwrap();
         assert!(content.starts_with("# Phụ thuộc"));
         assert_eq!(content.lines().filter(|l| l.starts_with("- ")).count(), 2);

@@ -12,6 +12,7 @@ from __future__ import annotations
 import email.parser
 import email.policy
 import json
+import math
 import os
 import threading
 import time
@@ -53,12 +54,14 @@ ORT_SESSION = _load_ort_session()
 def _enforce_rate_guard() -> None:
     global _LAST_INFERENCE_TS
     min_interval = 1.0 / MAX_FPS
+    sleep_for = 0.0
     with _RATE_LOCK:
         now = time.monotonic()
-        elapsed = now - _LAST_INFERENCE_TS
-        if elapsed < min_interval:
-            time.sleep(min_interval - elapsed)
-        _LAST_INFERENCE_TS = time.monotonic()
+        target = max(now, _LAST_INFERENCE_TS + min_interval)
+        sleep_for = target - now
+        _LAST_INFERENCE_TS = target
+    if sleep_for > 0.0:
+        time.sleep(sleep_for)
 
 
 def run_vision_inference(image_bytes: bytes, min_confidence: float, custom_model: str = "") -> Tuple[List[Dict[str, Any]], int]:
@@ -94,7 +97,8 @@ def run_vision_inference(image_bytes: bytes, min_confidence: float, custom_model
 
 
 def _parse_multipart(content_type: str, body: bytes) -> Tuple[bytes, float, str]:
-    raw_msg = b"Content-Type: " + content_type.encode("utf-8") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
+    safe_ctype = content_type.replace("\r", "").replace("\n", "")
+    raw_msg = b"Content-Type: " + safe_ctype.encode("utf-8") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
     msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw_msg)
     image_bytes = b""
     min_confidence = 0.45
@@ -110,7 +114,9 @@ def _parse_multipart(content_type: str, body: bytes) -> Tuple[bytes, float, str]
                 image_bytes = payload
             elif name == "min_confidence":
                 try:
-                    min_confidence = float(payload.decode("utf-8", errors="ignore").strip())
+                    parsed_conf = float(payload.decode("utf-8", errors="ignore").strip())
+                    if math.isfinite(parsed_conf):
+                        min_confidence = max(0.0, min(1.0, parsed_conf))
                 except ValueError:
                     pass
             elif name == "model":
@@ -156,8 +162,16 @@ class VisionHandler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            length = 0
-        body = self.rfile.read(max(0, min(length, 16 * 1024 * 1024)))
+            self._send_json(400, {"success": False, "error": "Invalid Content-Length"})
+            return
+        max_body = 16 * 1024 * 1024
+        if length < 0:
+            self._send_json(400, {"success": False, "error": "Negative Content-Length"})
+            return
+        if length > max_body:
+            self._send_json(413, {"success": False, "error": "Payload exceeds 16 MiB limit"})
+            return
+        body = self.rfile.read(length)
         ctype = self.headers.get("Content-Type", "")
         image_bytes, min_conf, custom_model = _parse_multipart(ctype, body)
         if not image_bytes:
@@ -179,7 +193,12 @@ def main() -> None:
     host = os.environ.get("SWATCH_AI_HOST", "127.0.0.1")
     server = ThreadingHTTPServer((host, DEFAULT_PORT), VisionHandler)
     print(f"swatch-ai-plugin listening on http://{host}:{DEFAULT_PORT} (backend={AI_BACKEND}, max_fps={MAX_FPS})", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":

@@ -219,7 +219,9 @@ pub fn classify_version_bump(
     _has_db_migration: bool,
 ) -> Result<UpdateClassification, AppError> {
     let cur = parse_semver3(current_version).ok_or_else(|| {
-        AppError::Internal(format!("Phiên bản hiện tại không hợp lệ: {current_version}"))
+        AppError::Internal(format!(
+            "Phiên bản hiện tại không hợp lệ: {current_version}"
+        ))
     })?;
     let lat = parse_semver3(latest_version).ok_or_else(|| {
         AppError::BadGateway(format!("Phiên bản manifest không hợp lệ: {latest_version}"))

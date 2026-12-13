@@ -30,6 +30,9 @@ pub struct PluginHealth {
 #[async_trait]
 pub trait EventDetectorPlugin: Send + Sync {
     fn plugin_id(&self) -> &str;
-    async fn detect_frame(&self, req: FrameDetectionRequest) -> Result<Vec<DetectedObject>, AppError>;
+    async fn detect_frame(
+        &self,
+        req: FrameDetectionRequest,
+    ) -> Result<Vec<DetectedObject>, AppError>;
     async fn health_check(&self) -> Result<PluginHealth, AppError>;
 }

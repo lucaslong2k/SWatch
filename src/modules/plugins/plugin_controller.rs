@@ -114,10 +114,9 @@ pub async fn handle_test_plugin(
         }
         "go2rtc_sidecar" => {
             let _ = validate_outbound_service_url(&plugin.endpoint_url)?;
-            let latency_ms =
-                probe_go2rtc_health(&plugin.endpoint_url, plugin.timeout_ms as u64)
-                    .await
-                    .map_err(AppError::BadGateway)?;
+            let latency_ms = probe_go2rtc_health(&plugin.endpoint_url, plugin.timeout_ms as u64)
+                .await
+                .map_err(AppError::BadGateway)?;
             Ok((latency_ms, "go2rtc /api OK".to_string()))
         }
         _ => {

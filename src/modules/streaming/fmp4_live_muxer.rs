@@ -76,7 +76,10 @@ pub fn mse_mime_codec_string(codec: &StreamCodecInfo) -> String {
     }
 }
 
-fn extract_sample_entry_subbox<'a>(sample_entry: &'a [u8], target_tag: &[u8; 4]) -> Option<&'a [u8]> {
+fn extract_sample_entry_subbox<'a>(
+    sample_entry: &'a [u8],
+    target_tag: &[u8; 4],
+) -> Option<&'a [u8]> {
     // VisualSampleEntry fixed body is 78 bytes after 8-byte box header = 86 bytes.
     if sample_entry.len() <= 94 {
         return None;
@@ -319,9 +322,8 @@ impl Fmp4LiveMuxer {
             return;
         }
         let rate = u64::from(self.codec.audio_sample_rate.max(8_000));
-        self.audio_decode_time =
-            ((u128::from(self.video_decode_time) * u128::from(rate)) / u128::from(VIDEO_TIMESCALE))
-                as u64;
+        self.audio_decode_time = ((u128::from(self.video_decode_time) * u128::from(rate))
+            / u128::from(VIDEO_TIMESCALE)) as u64;
     }
 
     /// Buffers packets and emits one keyframe-aligned GOP fragment (used for MSE join & LL-HLS).
@@ -418,7 +420,9 @@ impl Fmp4LiveMuxer {
             &self.pending_audio,
         );
         self.seq_num = self.seq_num.saturating_add(1);
-        self.video_decode_time = self.video_decode_time.saturating_add(self.pending_video_ticks);
+        self.video_decode_time = self
+            .video_decode_time
+            .saturating_add(self.pending_video_ticks);
         let audio_ticks: u64 = self
             .pending_audio
             .iter()

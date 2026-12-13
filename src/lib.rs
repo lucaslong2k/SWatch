@@ -62,8 +62,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api-keys",
-            get(auth_controller::handle_list_api_keys)
-                .post(auth_controller::handle_create_api_key),
+            get(auth_controller::handle_list_api_keys).post(auth_controller::handle_create_api_key),
         )
         .route(
             "/api-keys/{id}",
@@ -180,7 +179,10 @@ pub fn build_router(state: AppState) -> Router {
             "/system/update/settings",
             put(system_controller::handle_update_policy_settings),
         )
-        .route("/audit-logs", get(system_controller::handle_list_audit_logs))
+        .route(
+            "/audit-logs",
+            get(system_controller::handle_list_audit_logs),
+        )
         .route("/streams/{id}/mse", get(stream_controller::route_mse_ws))
         .route(
             "/streams/{id}/whep",
@@ -294,8 +296,14 @@ pub fn build_router(state: AppState) -> Router {
             "/zones/{zone_id}",
             put(zone_controller::handle_update_zone).delete(zone_controller::handle_delete_zone),
         )
-        .route("/cameras/{id}/ptz/move", post(camera_controller::handle_ptz_move))
-        .route("/cameras/{id}/ptz/stop", post(camera_controller::handle_ptz_stop))
+        .route(
+            "/cameras/{id}/ptz/move",
+            post(camera_controller::handle_ptz_move),
+        )
+        .route(
+            "/cameras/{id}/ptz/stop",
+            post(camera_controller::handle_ptz_stop),
+        )
         .route(
             "/cameras/{id}/ptz/presets",
             get(camera_controller::handle_ptz_list_presets)
@@ -305,7 +313,10 @@ pub fn build_router(state: AppState) -> Router {
             "/cameras/{id}/ptz/presets/{token}",
             delete(camera_controller::handle_ptz_delete_preset),
         )
-        .route("/cameras/{id}/ptz/goto", post(camera_controller::handle_ptz_goto_preset))
+        .route(
+            "/cameras/{id}/ptz/goto",
+            post(camera_controller::handle_ptz_goto_preset),
+        )
         .route(
             "/system/alert-mode",
             get(alert_mode_controller::handle_get_alert_mode)
@@ -317,7 +328,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/plugins",
-            get(plugin_controller::handle_list_plugins).post(plugin_controller::handle_create_plugin),
+            get(plugin_controller::handle_list_plugins)
+                .post(plugin_controller::handle_create_plugin),
         )
         .route(
             "/plugins/{id}",

@@ -1,4 +1,4 @@
-# SWatch NVR Core (`v1.0.1`)
+# SWatch NVR Core (`v1.0.2`)
 
 **SWatch** là hệ thống đầu ghi hình **NVR / VMS tự lưu trữ viết 100% Pure Rust**, đóng gói thành **1 tệp thực thi Linux duy nhất** (nhúng sẵn giao diện Web SPA Preact nén `.gz`, **0 FFmpeg**, **0 OpenCV**, **0 OpenSSL**). Thiết kế dành cho cả phần cứng tận dụng (`1 CPU / 1 GB RAM`) lẫn máy chủ đa nhân với lõi ghi hình **100% Zero-Transcode Passthrough**, chịu mất điện đột ngột (**Micro-fMP4 + Crash Recovery**) và vận hành **CLI-first chuẩn Unix**.
 
@@ -59,6 +59,21 @@ docker compose up -d
 ```
 
 Sử dụng `network_mode: host` để thông ONVIF WS-Discovery LAN (`3702/UDP`). Trong môi trường container, nâng cấp bằng `docker compose pull && docker compose up -d`.
+
+### Nâng cấp từ `v1.0.1` lên `v1.0.2` (giữ nguyên dữ liệu & cấu hình)
+- Lược đồ cơ sở dữ liệu (`schema_version = 3`) và `/var/lib/swatch/install-manifest.json` từ `v1.0.1` tương thích trực tiếp với `v1.0.2` (không cần migration phá hủy, tự sao lưu cấu hình trước khi áp dụng).
+- **Qua trình cập nhật ký số `ed25519` có sẵn**:
+```bash
+swatch update status --json
+sudo swatch update check
+sudo swatch update apply
+# Nếu cần hoàn tác về phiên bản trước (<= 60 giây):
+sudo swatch update rollback
+```
+- **Qua script cài đặt trên máy chủ Linux (`systemd`)**:
+```bash
+curl -fsSL https://raw.githubusercontent.com/lucaslong24/SWatch/main/deploy/install.sh | sudo bash
+```
 
 ---
 
@@ -175,7 +190,7 @@ sudo swatch uninstall --yes --purge-all
 ```bash
 make build-web      # Build và nén trước Preact SPA (.gz)
 make clippy         # Kiểm tra tĩnh 0 cảnh báo
-make test           # Chạy toàn bộ 181 bài kiểm thử tự động
+make test           # Chạy toàn bộ 236 bài kiểm thử tự động Rust (kèm 8 bộ kiểm thử Web UI)
 make build-release  # Biên dịch binary phát hành độc lập
 ```
 

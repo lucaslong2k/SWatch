@@ -46,7 +46,9 @@ pub fn parse_single_byte_range(
         return Ok(Some((start, total_len - 1)));
     }
 
-    let start: u64 = start_str.parse().map_err(|_| ByteRangeError::Unsatisfiable)?;
+    let start: u64 = start_str
+        .parse()
+        .map_err(|_| ByteRangeError::Unsatisfiable)?;
     if start >= total_len {
         return Err(ByteRangeError::Unsatisfiable);
     }
@@ -100,15 +102,9 @@ pub async fn build_playback_or_export_response_with_options(
     as_attachment: bool,
     req_headers: Option<&HeaderMap>,
 ) -> Result<Response, AppError> {
-    let plan = build_splice_plan_with_policy(
-        state,
-        camera_id,
-        from_ms,
-        to_ms,
-        stream_type,
-        audio_policy,
-    )
-    .await?;
+    let plan =
+        build_splice_plan_with_policy(state, camera_id, from_ms, to_ms, stream_type, audio_policy)
+            .await?;
 
     let video_codec = plan.video_codec.clone();
     let audio_codec = plan.audio_codec.clone().unwrap_or_else(|| "none".into());
@@ -138,7 +134,8 @@ pub async fn build_playback_or_export_response_with_options(
         None => None,
     };
 
-    let (status, content_len, content_range, body_stream) = if let Some((start, end)) = parsed_range {
+    let (status, content_len, content_range, body_stream) = if let Some((start, end)) = parsed_range
+    {
         let len = end - start + 1;
         let stream = stream_spliced_plan_range(plan, Some(footer), start, end);
         (

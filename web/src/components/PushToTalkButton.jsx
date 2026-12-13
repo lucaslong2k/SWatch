@@ -105,6 +105,8 @@ export function PushToTalkButton({ camera }) {
       onPointerLeave={stopTalk}
       onPointerCancel={stopTalk}
       title={talking ? t('pttTalking') : t('pttHoldToTalk')}
+      aria-label={talking ? t('pttTalking') : t('pttHoldToTalk')}
+      aria-pressed={talking}
       class={`px-2 py-1 rounded font-semibold transition cursor-pointer select-none ${
         talking
           ? 'bg-rose-600 text-white animate-pulse'

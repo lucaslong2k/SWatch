@@ -12,9 +12,9 @@ use swatch::modules::storage::storage_grant::browse_storage_locations;
 use swatch::utils::api_response::{
     ALL_API_ERROR_CODES, AppError, ERR_AUTH_ACCOUNT_DISABLED, ERR_AUTH_ACCOUNT_LOCKED,
     ERR_AUTH_INVALID_CREDENTIALS, ERR_CAMERA_AUTH_FAILED, ERR_PATH_TRAVERSAL, ERR_RATE_LIMITED,
-    ERR_SHARE_EXPIRED, ERR_SSRF_DNS_UNRESOLVED, ERR_SSRF_INVALID_RANGE,
-    ERR_SSRF_PUBLIC_IP_BLOCKED, ERR_SSRF_RANGE_TOO_LARGE, ERR_STORAGE_IN_USE, ERR_USER_EXISTS,
-    MUST_CHANGE_PASSWORD_CODE, STORAGE_PERMISSION_REQUIRED_CODE,
+    ERR_SHARE_EXPIRED, ERR_SSRF_DNS_UNRESOLVED, ERR_SSRF_INVALID_RANGE, ERR_SSRF_PUBLIC_IP_BLOCKED,
+    ERR_SSRF_RANGE_TOO_LARGE, ERR_STORAGE_IN_USE, ERR_USER_EXISTS, MUST_CHANGE_PASSWORD_CODE,
+    STORAGE_PERMISSION_REQUIRED_CODE,
 };
 use swatch::utils::path_validator::validate_no_traversal;
 use swatch::utils::ssrf_guard::{parse_scan_target_specs, validate_probe_host};
@@ -65,9 +65,7 @@ fn extract_placeholders(template: &str) -> BTreeSet<String> {
         if bytes[i] == b'{' {
             let start = i + 1;
             let mut end = start;
-            while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
-            {
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
                 end += 1;
             }
             if end > start && end < bytes.len() && bytes[end] == b'}' {
@@ -128,7 +126,9 @@ async fn every_app_error_variant_emits_structured_code_without_secrets() {
             ERR_AUTH_ACCOUNT_DISABLED,
         ),
         (
-            AppError::Forbidden("Tài khoản chưa có mật khẩu đăng nhập. Chạy: sudo swatch passwd admin".into()),
+            AppError::Forbidden(
+                "Tài khoản chưa có mật khẩu đăng nhập. Chạy: sudo swatch passwd admin".into(),
+            ),
             StatusCode::FORBIDDEN,
             ERR_AUTH_ACCOUNT_LOCKED,
         ),
@@ -207,7 +207,9 @@ async fn every_app_error_variant_emits_structured_code_without_secrets() {
         let (status, body) = response_json(err).await;
         assert_eq!(status, expected_status);
         assert_eq!(body["success"], Value::Bool(false));
-        let code = body["code"].as_str().expect("code must be present on error");
+        let code = body["code"]
+            .as_str()
+            .expect("code must be present on error");
         assert_eq!(code, expected_code);
         assert!(
             code.len() >= 3
@@ -231,18 +233,27 @@ async fn every_app_error_variant_emits_structured_code_without_secrets() {
         path: "/mnt/hdd".into(),
     })
     .await;
-    assert_eq!(perm_body["params"]["path"], Value::String("/mnt/hdd".into()));
+    assert_eq!(
+        perm_body["params"]["path"],
+        Value::String("/mnt/hdd".into())
+    );
 
     // Verify SSRF & path validator integration emits exact domain codes
     let pub_err = validate_probe_host("8.8.8.8").unwrap_err();
     let (pub_st, pub_body) = response_json(pub_err).await;
     assert_eq!(pub_st, StatusCode::FORBIDDEN);
-    assert_eq!(pub_body["code"], Value::String(ERR_SSRF_PUBLIC_IP_BLOCKED.into()));
+    assert_eq!(
+        pub_body["code"],
+        Value::String(ERR_SSRF_PUBLIC_IP_BLOCKED.into())
+    );
 
     let range_err = parse_scan_target_specs("192.168.1.50-10").unwrap_err();
     let (range_st, range_body) = response_json(range_err).await;
     assert_eq!(range_st, StatusCode::BAD_REQUEST);
-    assert_eq!(range_body["code"], Value::String(ERR_SSRF_INVALID_RANGE.into()));
+    assert_eq!(
+        range_body["code"],
+        Value::String(ERR_SSRF_INVALID_RANGE.into())
+    );
 
     let trav_err = validate_no_traversal("/mnt/hdd/../../etc/passwd").unwrap_err();
     let (_, trav_body) = response_json(trav_err).await;
@@ -261,7 +272,14 @@ fn storage_suggestions_and_smart_reports_emit_structured_localization_keys() {
     assert_eq!(default_entry.label_key, Some("storageSuggestedDefault"));
 
     // S.M.A.R.T invalid JSON
-    let invalid = parse_smartctl_json("/dev/sda", vec!["/mnt/hdd".into()], Some(1), "not json", "", 0);
+    let invalid = parse_smartctl_json(
+        "/dev/sda",
+        vec!["/mnt/hdd".into()],
+        Some(1),
+        "not json",
+        "",
+        0,
+    );
     assert_eq!(invalid.message_key, Some("smartInvalidJson"));
 
     // S.M.A.R.T multi-warning (threshold + bad sectors + high temp)
@@ -277,12 +295,18 @@ fn storage_suggestions_and_smart_reports_emit_structured_localization_keys() {
     assert_eq!(warn.message_items[0].key, "smartThresholdExceeded");
     assert_eq!(warn.message_items[1].key, "smartBadSectors");
     assert_eq!(
-        warn.message_items[1].params.as_ref().and_then(|m| m.get("count")),
+        warn.message_items[1]
+            .params
+            .as_ref()
+            .and_then(|m| m.get("count")),
         Some(&json!(4))
     );
     assert_eq!(warn.message_items[2].key, "smartHighTemp");
     assert_eq!(
-        warn.message_items[2].params.as_ref().and_then(|m| m.get("temp")),
+        warn.message_items[2]
+            .params
+            .as_ref()
+            .and_then(|m| m.get("temp")),
         Some(&json!(61))
     );
 }
@@ -343,8 +367,8 @@ fn all_backend_i18n_keys_exist_in_both_vi_and_en_catalogs_and_build_gate_wired()
         manifest_dir.join("web/scripts/checkI18n.mjs").is_file(),
         "web/scripts/checkI18n.mjs must exist"
     );
-    let pkg_raw = fs::read_to_string(manifest_dir.join("web/package.json"))
-        .expect("read web/package.json");
+    let pkg_raw =
+        fs::read_to_string(manifest_dir.join("web/package.json")).expect("read web/package.json");
     let pkg: Value = serde_json::from_str(&pkg_raw).expect("parse web/package.json");
     assert_eq!(
         pkg["scripts"]["check:i18n"].as_str(),

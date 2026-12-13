@@ -64,11 +64,11 @@ fn validate_color_hex(raw: Option<&str>, zone_type: &str) -> Result<String, AppE
         _ => "#10B981",
     };
     let s = raw.unwrap_or(default).trim();
-    let valid = s.len() == 7
-        && s.starts_with('#')
-        && s[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    let valid = s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit());
     if !valid {
-        return Err(AppError::BadRequest("color_hex phải theo định dạng #RRGGBB".into()));
+        return Err(AppError::BadRequest(
+            "color_hex phải theo định dạng #RRGGBB".into(),
+        ));
     }
     Ok(s.to_ascii_uppercase())
 }
@@ -155,7 +155,9 @@ pub async fn create_camera_zone(
         Ok(count > 0)
     })?;
     if !cam_exists {
-        return Err(AppError::NotFound(format!("Camera #{camera_id} không tồn tại")));
+        return Err(AppError::NotFound(format!(
+            "Camera #{camera_id} không tồn tại"
+        )));
     }
 
     let poly_json = serde_json::to_string(&poly).map_err(|e| AppError::Internal(e.to_string()))?;
@@ -216,7 +218,10 @@ pub async fn create_camera_zone(
     })
 }
 
-pub fn lookup_zone_camera_id(pool: &Arc<crate::db::sqlite_pool::SqlitePool>, zone_id: i64) -> Result<i64, AppError> {
+pub fn lookup_zone_camera_id(
+    pool: &Arc<crate::db::sqlite_pool::SqlitePool>,
+    zone_id: i64,
+) -> Result<i64, AppError> {
     pool.read(|conn| {
         conn.query_row(
             "SELECT camera_id FROM zones WHERE id = ?1",
@@ -267,7 +272,10 @@ pub async fn update_zone(
         None => current.polygon_norm,
     };
     let next_labels = req.target_labels.unwrap_or(current.target_labels);
-    let next_conf = req.min_confidence.unwrap_or(current.min_confidence).clamp(0.0, 1.0);
+    let next_conf = req
+        .min_confidence
+        .unwrap_or(current.min_confidence)
+        .clamp(0.0, 1.0);
     let next_color = match req.color_hex {
         Some(ref c) => validate_color_hex(Some(c), &next_type)?,
         None => current.color_hex,

@@ -101,7 +101,10 @@ pub fn run_startup_crash_recovery(
             report.missing_files += 1;
             let seg_id = row.id;
             writer.exec_blocking(move |conn| {
-                conn.execute("DELETE FROM recording_segments WHERE id = ?1", params![seg_id])?;
+                conn.execute(
+                    "DELETE FROM recording_segments WHERE id = ?1",
+                    params![seg_id],
+                )?;
                 Ok(())
             })?;
             continue;
@@ -112,7 +115,10 @@ pub fn run_startup_crash_recovery(
             let _ = fs::remove_file(&abs_path);
             let seg_id = row.id;
             writer.exec_blocking(move |conn| {
-                conn.execute("DELETE FROM recording_segments WHERE id = ?1", params![seg_id])?;
+                conn.execute(
+                    "DELETE FROM recording_segments WHERE id = ?1",
+                    params![seg_id],
+                )?;
                 Ok(())
             })?;
             report.missing_files += 1;

@@ -9,6 +9,7 @@ use tokio::io::AsyncWriteExt;
 use url::Url;
 
 use super::http_client::{full_body, shared_https_client};
+use crate::modules::system::update_manifest::{is_local_http_allowed, validate_release_url};
 
 pub const MIN_DOWNLOAD_BYTES: u64 = 1024 * 1024;
 pub const MAX_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
@@ -78,7 +79,8 @@ pub async fn stream_http_to_file(
     max_bytes: u64,
     timeout: Duration,
 ) -> Result<StreamDownloadOutcome, StreamDownloadError> {
-    let client = shared_https_client().map_err(|e| StreamDownloadError::permanent(e.to_string()))?;
+    let client =
+        shared_https_client().map_err(|e| StreamDownloadError::permanent(e.to_string()))?;
     let mut current = Url::parse(url)
         .map_err(|e| StreamDownloadError::permanent(format!("URL không hợp lệ: {e}")))?;
 
@@ -92,7 +94,9 @@ pub async fn stream_http_to_file(
 
         let response = tokio::time::timeout(timeout, client.request(request))
             .await
-            .map_err(|_| StreamDownloadError::transient("Hết thời gian chờ máy chủ phát hành", None))?
+            .map_err(|_| {
+                StreamDownloadError::transient("Hết thời gian chờ máy chủ phát hành", None)
+            })?
             .map_err(|e| StreamDownloadError::transient(format!("Lỗi kết nối: {e}"), None))?;
 
         let status = response.status();
@@ -102,7 +106,11 @@ pub async fn stream_http_to_file(
                 .get(http::header::LOCATION)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|loc| current.join(loc.trim()).ok())
-                .ok_or_else(|| StreamDownloadError::permanent("Chuyển hướng thiếu Location hợp lệ"))?;
+                .ok_or_else(|| {
+                    StreamDownloadError::permanent("Chuyển hướng thiếu Location hợp lệ")
+                })?;
+            validate_release_url(next.as_str(), is_local_http_allowed())
+                .map_err(|e| StreamDownloadError::permanent(e.to_string()))?;
             current = next;
             continue;
         }
@@ -154,15 +162,22 @@ async fn write_body_to_file(
     loop {
         let frame = tokio::time::timeout(timeout, body.frame())
             .await
-            .map_err(|_| StreamDownloadError::transient("Hết thời gian chờ dữ liệu tải về", None))?;
+            .map_err(|_| {
+                StreamDownloadError::transient("Hết thời gian chờ dữ liệu tải về", None)
+            })?;
         let Some(frame) = frame else { break };
-        let frame = frame.map_err(|e| StreamDownloadError::transient(format!("Đứt kết nối: {e}"), None))?;
-        let Some(chunk) = frame.data_ref() else { continue };
+        let frame =
+            frame.map_err(|e| StreamDownloadError::transient(format!("Đứt kết nối: {e}"), None))?;
+        let Some(chunk) = frame.data_ref() else {
+            continue;
+        };
         written += chunk.len() as u64;
         if written > max_bytes {
             drop(file);
             let _ = tokio::fs::remove_file(dest).await;
-            return Err(StreamDownloadError::permanent("Tệp tải về vượt trần kích thước"));
+            return Err(StreamDownloadError::permanent(
+                "Tệp tải về vượt trần kích thước",
+            ));
         }
         hasher.update(chunk);
         file.write_all(chunk).await.map_err(io_err)?;

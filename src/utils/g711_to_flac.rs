@@ -1,10 +1,10 @@
 use bytes::{BufMut, Bytes};
 
+pub use crate::utils::flac_frame_crc::GopFlacRemuxSpec;
 use crate::utils::flac_frame_crc::{
     crc8_flac, crc16_flac, sample_rate_code, utf8_u64_len, write_utf8_u64,
 };
 use crate::utils::g711_decoder::{ALAW_TO_I16, ULAW_TO_I16};
-pub use crate::utils::flac_frame_crc::GopFlacRemuxSpec;
 pub use crate::utils::g711_kind::G711Kind;
 
 pub const FLAC_MAX_BLOCK_SAMPLES: u32 = 1024;
@@ -152,7 +152,8 @@ impl G711ToFlacRemuxer {
         let ch = usize::from(channels.clamp(1, 8));
         let raw_samples_per_ch = interleaved_pcm.len() / ch;
         let n = raw_samples_per_ch.clamp(FLAC_MIN_BLOCK_SAMPLES as usize, 65_536);
-        let expected_len = Self::verbatim_frame_byte_len(n as u32, sample_rate, ch as u16, start_sample);
+        let expected_len =
+            Self::verbatim_frame_byte_len(n as u32, sample_rate, ch as u16, start_sample);
         let mut out = Vec::with_capacity(expected_len);
 
         let bs_code: u8 = if n <= 256 { 0x06 } else { 0x07 };
@@ -254,7 +255,9 @@ mod tests {
 
     #[test]
     fn split_block_samples_preserves_exact_total_and_min_block_size() {
-        for total in [16u64, 160, 512, 560, 1024, 1025, 1030, 1039, 1040, 2048, 2055, 32_000] {
+        for total in [
+            16u64, 160, 512, 560, 1024, 1025, 1030, 1039, 1040, 2048, 2055, 32_000,
+        ] {
             let blocks = G711ToFlacRemuxer::split_block_samples(total);
             assert!(blocks.iter().all(|&b| (16..=1024).contains(&b)));
             let sum: u64 = blocks.iter().map(|&b| u64::from(b)).sum();
@@ -266,15 +269,25 @@ mod tests {
     fn verbatim_frame_byte_len_matches_encoded_output_across_edge_cases() {
         let rates = [8_000u32, 16_000, 11_025, 44_100, 48_000];
         let sizes = [16u32, 160, 255, 256, 257, 512, 560, 1024];
-        let starts = [0u64, 127, 128, 2048, 65_536, 2_097_152, u64::from(u32::MAX) + 77];
+        let starts = [
+            0u64,
+            127,
+            128,
+            2048,
+            65_536,
+            2_097_152,
+            u64::from(u32::MAX) + 77,
+        ];
 
         for &rate in &rates {
             for &ch in &[1u16, 2u16] {
                 for &sz in &sizes {
                     for &start in &starts {
                         let pcm = vec![1234i16; (sz as usize) * usize::from(ch)];
-                        let predicted = G711ToFlacRemuxer::verbatim_frame_byte_len(sz, rate, ch, start);
-                        let encoded = G711ToFlacRemuxer::encode_verbatim_frame(&pcm, rate, ch, start);
+                        let predicted =
+                            G711ToFlacRemuxer::verbatim_frame_byte_len(sz, rate, ch, start);
+                        let encoded =
+                            G711ToFlacRemuxer::encode_verbatim_frame(&pcm, rate, ch, start);
                         assert_eq!(
                             encoded.len(),
                             predicted,
@@ -289,15 +302,8 @@ mod tests {
 
     #[test]
     fn gop_plan_and_encode_exact_bytes_with_silence_padding() {
-        let (spec, frame_sizes) = G711ToFlacRemuxer::plan_gop_spec(
-            G711Kind::Alaw,
-            16_000,
-            1,
-            32_000,
-            4096,
-            512,
-            2_055,
-        );
+        let (spec, frame_sizes) =
+            G711ToFlacRemuxer::plan_gop_spec(G711Kind::Alaw, 16_000, 1, 32_000, 4096, 512, 2_055);
         let raw_g711 = vec![0x55u8; 512];
         let flac = G711ToFlacRemuxer::encode_gop_frames(&spec, &raw_g711);
         assert_eq!(flac.len(), spec.out_audio_bytes);

@@ -132,13 +132,18 @@ impl SqlitePool {
     }
 }
 
-pub fn apply_wal_pragmas_with_cache(conn: &Connection, cache_size_kib: i32) -> Result<(), AppError> {
+pub fn apply_wal_pragmas_with_cache(
+    conn: &Connection,
+    cache_size_kib: i32,
+) -> Result<(), AppError> {
     conn.busy_timeout(Duration::from_millis(10_000))?;
     conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = {cache_size_kib};
+         PRAGMA wal_autocheckpoint = 500;
+         PRAGMA journal_size_limit = 4194304;
          PRAGMA foreign_keys = ON;"
     ))?;
     Ok(())
@@ -172,7 +177,9 @@ fn open_ro_connection(path: &Path, cache_size_kib: i32) -> Result<Connection, Ap
 fn open_ro_probe_or_immutable(path: &Path, cache_size_kib: i32) -> Result<Connection, AppError> {
     if let Ok(conn) = open_ro_connection(path, cache_size_kib)
         && conn
-            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| {
+                r.get::<_, i64>(0)
+            })
             .is_ok()
     {
         return Ok(conn);
@@ -188,4 +195,40 @@ fn open_ro_probe_or_immutable(path: &Path, cache_size_kib: i32) -> Result<Connec
     let conn = Connection::open_with_flags(format!("file:{encoded}?immutable=1"), flags)?;
     conn.busy_timeout(Duration::from_millis(10_000))?;
     Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::{SqlitePool, select_pool_tier_for_ram_mb};
+
+    #[test]
+    fn sqlite_pool_low_ram_tier_and_wal_autocheckpoint() {
+        assert_eq!(select_pool_tier_for_ram_mb(956), (2, -2000));
+        assert_eq!(select_pool_tier_for_ram_mb(1024), (2, -2000));
+        assert_eq!(select_pool_tier_for_ram_mb(2048), (4, -8000));
+
+        let dir = TempDir::new().unwrap();
+        let pool = SqlitePool::open_with_ram_mb(dir.path(), 956).unwrap();
+        assert_eq!(pool.reader_count(), 2);
+        assert_eq!(pool.cache_size_kib(), -2000);
+
+        let writer_conn = pool.open_writer_conn().unwrap();
+        let checkpoint: i64 = writer_conn
+            .query_row("PRAGMA wal_autocheckpoint;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(checkpoint, 500);
+        drop(writer_conn);
+
+        let ro_pool = SqlitePool::open_readonly(dir.path()).unwrap();
+        assert!(ro_pool.is_read_only());
+        let ro_res = ro_pool.read(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map_err(Into::into)
+        });
+        assert!(ro_res.is_ok());
+    }
 }

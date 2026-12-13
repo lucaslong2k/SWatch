@@ -19,10 +19,7 @@ pub fn pick_port_with(candidates: &[u16], is_free: impl Fn(u16) -> bool) -> Opti
     candidates.iter().copied().find(|port| is_free(*port))
 }
 
-pub fn pick_install_port(
-    requested: Option<u16>,
-    previous: Option<u16>,
-) -> Result<u16, CliError> {
+pub fn pick_install_port(requested: Option<u16>, previous: Option<u16>) -> Result<u16, CliError> {
     if let Some(port) = requested {
         return if port_is_free(port) {
             Ok(port)
@@ -34,9 +31,7 @@ pub fn pick_install_port(
     }
     let preferred = previous.unwrap_or(DEFAULT_INSTALL_PORT);
     pick_port_with(&install_port_candidates(preferred), port_is_free).ok_or_else(|| {
-        CliError::general(
-            "Không tìm được cổng trống trong dải 8080, 8081..=8099, 18080..=18099.",
-        )
+        CliError::general("Không tìm được cổng trống trong dải 8080, 8081..=8099, 18080..=18099.")
     })
 }
 

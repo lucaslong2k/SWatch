@@ -292,8 +292,8 @@ fn write_fallback_avc1_entry(buf: &mut Vec<u8>, width: u16, height: u16) {
         buf.put_i16(-1);
         write_box!(buf, b"avcC", {
             buf.extend_from_slice(&[
-                0x01, 0x42, 0x00, 0x1e, 0xff, 0xe1, 0x00, 0x07, 0x67, 0x42, 0x00, 0x1e, 0xf8,
-                0x41, 0xa2, 0x01, 0x00, 0x04, 0x68, 0xce, 0x38, 0x80,
+                0x01, 0x42, 0x00, 0x1e, 0xff, 0xe1, 0x00, 0x07, 0x67, 0x42, 0x00, 0x1e, 0xf8, 0x41,
+                0xa2, 0x01, 0x00, 0x04, 0x68, 0xce, 0x38, 0x80,
             ]);
         });
     });
@@ -486,7 +486,10 @@ pub fn patch_moov_durations_in_file(
 }
 
 /// Locates file offsets of `mvhd.duration` (v0) and `mvex -> mehd.fragment_duration` (v1) inside `moov`.
-pub fn find_moov_duration_offsets(moov_body: &[u8], moov_file_offset: u64) -> (Option<u64>, Option<u64>) {
+pub fn find_moov_duration_offsets(
+    moov_body: &[u8],
+    moov_file_offset: u64,
+) -> (Option<u64>, Option<u64>) {
     let mut mvhd_offset = None;
     let mut mehd_offset = None;
     let body_base = moov_file_offset + 8;
@@ -634,8 +637,11 @@ pub fn inspect_fmp4_seek_metadata(data: &[u8]) -> Option<Fmp4SeekMetadata> {
                             if cur + 8 > cbody.len() {
                                 break;
                             }
-                            let t = u64::from(u32::from_be_bytes(cbody[cur..cur + 4].try_into().ok()?));
-                            let o = u64::from(u32::from_be_bytes(cbody[cur + 4..cur + 8].try_into().ok()?));
+                            let t =
+                                u64::from(u32::from_be_bytes(cbody[cur..cur + 4].try_into().ok()?));
+                            let o = u64::from(u32::from_be_bytes(
+                                cbody[cur + 4..cur + 8].try_into().ok()?,
+                            ));
                             cur += 8;
                             (t, o)
                         };

@@ -162,7 +162,11 @@ pub async fn snooze_alerts(
         Some(actor.user_id),
         &actor.username,
         "notifications",
-        if duration_minutes == 0 { "alerts_snooze_cancelled" } else { "alerts_snoozed" },
+        if duration_minutes == 0 {
+            "alerts_snooze_cancelled"
+        } else {
+            "alerts_snoozed"
+        },
         None,
         &actor.client_ip,
         json!({ "duration_minutes": duration_minutes, "alerts_snoozed_until_ms": until_ms }),

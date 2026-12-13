@@ -17,9 +17,28 @@ pub fn is_safe_cleanup_root(path: &Path) -> bool {
     }
     !matches!(
         lower.as_str(),
-        "" | "/" | "/bin" | "/boot" | "/dev" | "/etc" | "/home" | "/lib" | "/lib64"
-            | "/media" | "/mnt" | "/opt" | "/proc" | "/root" | "/run" | "/sbin"
-            | "/srv" | "/sys" | "/tmp" | "/usr" | "/var" | "/var/lib" | "/var/log"
+        "" | "/"
+            | "/bin"
+            | "/boot"
+            | "/dev"
+            | "/etc"
+            | "/home"
+            | "/lib"
+            | "/lib64"
+            | "/media"
+            | "/mnt"
+            | "/opt"
+            | "/proc"
+            | "/root"
+            | "/run"
+            | "/sbin"
+            | "/srv"
+            | "/sys"
+            | "/tmp"
+            | "/usr"
+            | "/var"
+            | "/var/lib"
+            | "/var/log"
     )
 }
 

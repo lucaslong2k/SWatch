@@ -10,16 +10,19 @@ use crate::db::sqlite_pool::SqlitePool;
 use crate::events::event_bus::EventBus;
 use crate::events::system_event::SystemEvent;
 use crate::modules::cameras::record_schedule_evaluator::should_record_at;
-use crate::modules::ingest::media_packet::{AudioCodecType, MediaPacket, PacketTrack, StreamCodecInfo};
-use crate::modules::storage::fifo_pruner::enforce_volume_safety_and_prune;
+use crate::modules::ingest::media_packet::{
+    AudioCodecType, MediaPacket, PacketTrack, StreamCodecInfo,
+};
+use crate::modules::storage::fifo_pruner::enforce_volume_safety_and_prune_segments;
 use crate::modules::storage::recording_io_worker::RecordingIoShared;
-use crate::modules::storage::storage_pool::check_volume_health;
+use crate::modules::storage::storage_pool::{check_volume_health, probe_mount_dev_id};
 use crate::utils::api_response::AppError;
 use crate::utils::path_validator::resolve_inside_base;
 use crate::utils::time_formatter::{format_segment_date_time, unix_now_ms};
 
 const VIDEO_TIMESCALE: u32 = 90_000;
 const GOP_FLUSH_MIN_MS: i64 = 1_500;
+const VOLUME_HEALTH_CACHE_TTL_MS: i64 = 10_000;
 pub(super) const GOP_INDEX_ENTRY_LEN: usize = 16;
 const AUDIO_DISCONTINUITY_THRESHOLD_MS: u64 = 5_000;
 const MAX_VALID_GOP_VIDEO_MS: u64 = 120_000;
@@ -111,6 +114,11 @@ pub struct MicroFmp4Writer {
     safety_paused: bool,
     event_trigger_until_ms: i64,
     last_disk_write_ms: i64,
+    last_volume_check_ms: i64,
+    last_mount_dev: Option<u64>,
+    cached_volume_healthy: bool,
+    #[cfg(test)]
+    injected_io_errno: Option<i32>,
     shared_io: Option<Arc<RecordingIoShared>>,
 }
 
@@ -145,6 +153,11 @@ impl MicroFmp4Writer {
             safety_paused: false,
             event_trigger_until_ms: 0,
             last_disk_write_ms: 0,
+            last_volume_check_ms: 0,
+            last_mount_dev: None,
+            cached_volume_healthy: false,
+            #[cfg(test)]
+            injected_io_errno: None,
             shared_io: None,
         }
     }
@@ -176,6 +189,9 @@ impl MicroFmp4Writer {
         self.camera = camera;
         self.volume = volume;
         self.safety_paused = false;
+        self.last_volume_check_ms = 0;
+        self.last_mount_dev = None;
+        self.cached_volume_healthy = false;
     }
 
     pub fn set_event_trigger_until(&mut self, until_ms: i64) {
@@ -289,6 +305,19 @@ impl MicroFmp4Writer {
         if self.active_codec.is_none() {
             return Ok(());
         }
+        if self.safety_paused {
+            if pkt.track == PacketTrack::Video
+                && pkt.is_keyframe
+                && unix_now_ms().saturating_sub(self.last_volume_check_ms)
+                    >= VOLUME_HEALTH_CACHE_TTL_MS
+            {
+                self.check_and_update_safety_floor()?;
+            }
+            if self.safety_paused {
+                self.clear_pending_gop();
+                return Ok(());
+            }
+        }
         if self.gop_video.is_empty() && !(pkt.track == PacketTrack::Video && pkt.is_keyframe) {
             return Ok(());
         }
@@ -360,7 +389,12 @@ impl MicroFmp4Writer {
                     let (rate, channels) = self
                         .active_codec
                         .as_ref()
-                        .map(|c| (c.audio_sample_rate.max(8_000), usize::from(c.audio_channels.max(1))))
+                        .map(|c| {
+                            (
+                                c.audio_sample_rate.max(8_000),
+                                usize::from(c.audio_channels.max(1)),
+                            )
+                        })
                         .unwrap_or((8_000, 1));
                     let default_audio_ticks = (rate / 50).max(160);
                     let dur = if pkt.duration_90k > 0 {
@@ -368,9 +402,9 @@ impl MicroFmp4Writer {
                     } else if let Some(prev) = self.last_audio_pts {
                         let d90 = pkt.pts_90k.saturating_sub(prev);
                         if d90 > 0 && d90 < i64::from(VIDEO_TIMESCALE * 2) {
-                            let samples =
-                                ((i128::from(d90) * i128::from(rate)) / i128::from(VIDEO_TIMESCALE))
-                                    as i64;
+                            let samples = ((i128::from(d90) * i128::from(rate))
+                                / i128::from(VIDEO_TIMESCALE))
+                                as i64;
                             samples.clamp(1, i64::from(rate * 2)) as u32
                         } else {
                             default_audio_ticks
@@ -387,8 +421,8 @@ impl MicroFmp4Writer {
                         let prev_dur_90k = ((i128::from(self.last_audio_dur_samples)
                             * i128::from(VIDEO_TIMESCALE))
                             / i128::from(rate)) as i64;
-                        let discont_ticks =
-                            i64::from(VIDEO_TIMESCALE) * (AUDIO_DISCONTINUITY_THRESHOLD_MS as i64 / 1_000);
+                        let discont_ticks = i64::from(VIDEO_TIMESCALE)
+                            * (AUDIO_DISCONTINUITY_THRESHOLD_MS as i64 / 1_000);
                         if d90 < -i64::from(VIDEO_TIMESCALE)
                             || d90 > discont_ticks
                             || wall_delta_ms > AUDIO_DISCONTINUITY_THRESHOLD_MS as i64
@@ -410,10 +444,32 @@ impl MicroFmp4Writer {
                                     .contains(&gap_90k)
                                 && wall_delta_ms <= 2_500
                             {
-                                let missing_samples = ((u128::from(gap_90k as u64)
-                                    * u128::from(rate))
-                                    / u128::from(VIDEO_TIMESCALE))
-                                    as u64;
+                                let gap_ms =
+                                    ((gap_90k as u64) * 1_000) / u64::from(VIDEO_TIMESCALE);
+                                let max_wall_gap_ms = (wall_delta_ms as u64).saturating_add(300);
+                                let current_gop_audio_ms: u64 = self
+                                    .gop_audio
+                                    .iter()
+                                    .map(|s| {
+                                        (u64::from(s.duration_ticks) * 1_000) / u64::from(rate)
+                                    })
+                                    .sum();
+                                let current_gop_wall_ms = self
+                                    .gop_start_ms
+                                    .map(|s| pkt.wall_clock_ms.saturating_sub(s).max(0) as u64)
+                                    .unwrap_or(0);
+                                let plausible_gap_ms = if pkt.rtp_loss > 0 {
+                                    gap_ms.min(max_wall_gap_ms)
+                                } else if gap_ms <= max_wall_gap_ms {
+                                    gap_ms
+                                } else {
+                                    0
+                                };
+                                let headroom_ms = current_gop_wall_ms
+                                    .saturating_add(300)
+                                    .saturating_sub(current_gop_audio_ms);
+                                let bounded_gap_ms = plausible_gap_ms.min(headroom_ms);
+                                let missing_samples = (bounded_gap_ms * u64::from(rate)) / 1_000;
                                 if missing_samples >= u64::from(rate / 25) {
                                     append_static_g711_silence(
                                         &mut self.gop_audio,
@@ -467,7 +523,76 @@ impl MicroFmp4Writer {
         }
     }
 
+    fn is_disk_full_io(err: &std::io::Error) -> bool {
+        err.raw_os_error() == Some(libc::ENOSPC)
+    }
+
+    fn is_readonly_or_unmounted_io(err: &std::io::Error) -> bool {
+        matches!(
+            err.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        ) || matches!(
+            err.raw_os_error(),
+            Some(libc::EROFS | libc::EIO | libc::ENOENT | libc::EACCES)
+        )
+    }
+
+    fn handle_disk_write_io_error(
+        &mut self,
+        segment_id: i64,
+        err: std::io::Error,
+    ) -> Result<(), AppError> {
+        self.cached_volume_healthy = false;
+        self.last_mount_dev = None;
+        self.active.take();
+
+        if Self::is_disk_full_io(&err) {
+            tracing::warn!(
+                "Camera #{}: hết dung lượng ổ đĩa (ENOSPC) khi ghi seg={} — tạm dừng ghi và kích hoạt dọn FIFO",
+                self.camera.camera_id,
+                segment_id
+            );
+            let _ = enforce_volume_safety_and_prune_segments(
+                &self.pool,
+                &self.writer,
+                &self.event_bus,
+                self.volume.volume_id,
+                &self.db_uuid,
+            );
+            self.safety_paused = true;
+            return Ok(());
+        }
+        if Self::is_readonly_or_unmounted_io(&err) {
+            tracing::warn!(
+                "Camera #{}: phân vùng chỉ đọc hoặc bị ngắt kết nối ({err}) khi ghi seg={} — tạm dừng ghi an toàn",
+                self.camera.camera_id,
+                segment_id
+            );
+            self.safety_paused = true;
+            let _ = enforce_volume_safety_and_prune_segments(
+                &self.pool,
+                &self.writer,
+                &self.event_bus,
+                self.volume.volume_id,
+                &self.db_uuid,
+            );
+            return Ok(());
+        }
+        Err(AppError::from(err))
+    }
+
     fn check_and_update_safety_floor(&mut self) -> Result<(), AppError> {
+        let now_ms = unix_now_ms();
+        let cur_dev = probe_mount_dev_id(&self.volume.mount_path);
+        if !self.safety_paused
+            && self.cached_volume_healthy
+            && cur_dev.is_some()
+            && cur_dev == self.last_mount_dev
+            && now_ms.saturating_sub(self.last_volume_check_ms) < VOLUME_HEALTH_CACHE_TTL_MS
+        {
+            return Ok(());
+        }
+
         let health = check_volume_health(
             &self.volume.mount_path,
             &self.volume.volume_uuid,
@@ -476,7 +601,7 @@ impl MicroFmp4Writer {
             self.volume.reserved_free_bytes,
         )?;
         if !health.mount_accessible || !health.meta_valid || health.safety_floor_reached {
-            let outcome = enforce_volume_safety_and_prune(
+            let outcome = enforce_volume_safety_and_prune_segments(
                 &self.pool,
                 &self.writer,
                 &self.event_bus,
@@ -485,14 +610,24 @@ impl MicroFmp4Writer {
             )?;
             if outcome.volume_offline || outcome.meta_missing || outcome.paused_for_safety_floor {
                 self.safety_paused = true;
+                self.cached_volume_healthy = false;
+                self.last_mount_dev = None;
+                self.last_volume_check_ms = now_ms;
                 return Ok(());
             }
         }
         self.safety_paused = false;
+        self.cached_volume_healthy = true;
+        self.last_mount_dev = cur_dev;
+        self.last_volume_check_ms = now_ms;
         Ok(())
     }
 
-    fn ensure_segment_opened(&mut self, start_ms: i64, include_audio: bool) -> Result<(), AppError> {
+    fn ensure_segment_opened(
+        &mut self,
+        start_ms: i64,
+        include_audio: bool,
+    ) -> Result<(), AppError> {
         if self.active.is_some() {
             self.safety_paused = false;
             return Ok(());
@@ -557,20 +692,45 @@ impl MicroFmp4Writer {
         })?;
 
         let abs_path = resolve_inside_base(&self.volume.mount_path, &rel_path)?;
-        if let Some(parent) = abs_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let mut raw_file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&abs_path)?;
-        raw_file.write_all(&init_layout.bytes)?;
-        raw_file.flush()?;
+        let open_res: std::io::Result<File> = (|| {
+            #[cfg(test)]
+            if let Some(errno) = self.injected_io_errno.take() {
+                return Err(std::io::Error::from_raw_os_error(errno));
+            }
+            if let Some(parent) = abs_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut raw_file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&abs_path)?;
+            raw_file.write_all(&init_layout.bytes)?;
+            raw_file.flush()?;
+            Ok(raw_file)
+        })();
+        let raw_file = match open_res {
+            Ok(f) => f,
+            Err(err) => {
+                let _ = fs::remove_file(&abs_path);
+                self.writer.enqueue_batch(move |conn| {
+                    conn.execute(
+                        "DELETE FROM recording_segments WHERE id = ?1",
+                        params![segment_id],
+                    )?;
+                    Ok(())
+                });
+                return self.handle_disk_write_io_error(segment_id, err);
+            }
+        };
         self.mark_disk_write();
 
         let rotate_ms = (self.camera.rotate_secs.max(10)) * 1_000;
-        let offset_ms = (self.camera.rotate_offset_sec.rem_euclid(self.camera.rotate_secs.max(10))) * 1_000;
+        let offset_ms = (self
+            .camera
+            .rotate_offset_sec
+            .rem_euclid(self.camera.rotate_secs.max(10)))
+            * 1_000;
         let aligned = ((start_ms - offset_ms) / rotate_ms + 1) * rotate_ms + offset_ms;
         let rotate_deadline_ms = if aligned - start_ms < 5_000 {
             aligned + rotate_ms
@@ -604,14 +764,30 @@ impl MicroFmp4Writer {
         if self.gop_video.is_empty() {
             return Ok(());
         }
-        let meta_valid_now = self.volume.mount_path.exists()
-            && crate::config::app_config::read_volume_meta(&self.volume.mount_path)
-                .map(|m| m.volume_uuid == self.volume.volume_uuid && m.db_uuid == self.db_uuid)
-                .unwrap_or(false);
-        if !meta_valid_now {
+        let cur_dev = probe_mount_dev_id(&self.volume.mount_path);
+        let mount_ok = match (cur_dev, self.last_mount_dev) {
+            (Some(d), Some(prev)) if d == prev && self.cached_volume_healthy => true,
+            (Some(d), _) => {
+                let meta_ok = crate::config::app_config::read_volume_meta(&self.volume.mount_path)
+                    .map(|m| m.volume_uuid == self.volume.volume_uuid && m.db_uuid == self.db_uuid)
+                    .unwrap_or(false);
+                if meta_ok {
+                    self.last_mount_dev = Some(d);
+                    self.cached_volume_healthy = true;
+                    if self.last_volume_check_ms == 0 {
+                        self.last_volume_check_ms = unix_now_ms();
+                    }
+                }
+                meta_ok
+            }
+            (None, _) => false,
+        };
+        if !mount_ok {
+            self.cached_volume_healthy = false;
+            self.last_mount_dev = None;
             self.safety_paused = true;
             self.active.take();
-            let _ = enforce_volume_safety_and_prune(
+            let _ = enforce_volume_safety_and_prune_segments(
                 &self.pool,
                 &self.writer,
                 &self.event_bus,
@@ -639,7 +815,10 @@ impl MicroFmp4Writer {
 
         if let Some(ref seg) = self.active {
             let active_has_audio = seg.codec.audio_codec.is_some();
-            if active_has_audio && !gop_has_audio && (gop_video_ms >= 1_500 || self.pending_audio_discontinuity) {
+            if active_has_audio
+                && !gop_has_audio
+                && (gop_video_ms >= 1_500 || self.pending_audio_discontinuity)
+            {
                 tracing::warn!(
                     "Camera #{}: mất hoàn toàn gói RTP audio trong GOP {}ms (wall={}ms) — chốt phân đoạn #{} có audio và tách sang phân đoạn video-only",
                     self.camera.camera_id,
@@ -674,7 +853,10 @@ impl MicroFmp4Writer {
         let _ = self.gop_end_ms.take();
         let had_discontinuity = std::mem::take(&mut self.pending_audio_discontinuity);
 
-        let mut audio_total_ticks: u64 = audio_samples.iter().map(|s| u64::from(s.duration_ticks)).sum();
+        let mut audio_total_ticks: u64 = audio_samples
+            .iter()
+            .map(|s| u64::from(s.duration_ticks))
+            .sum();
         let mut gop_dur_ms = gop_video_ms.min(u64::from(u16::MAX)) as u16;
         let has_keyframe = video_samples.iter().any(|s| s.is_keyframe);
         let silent_tail_ms = self
@@ -687,8 +869,8 @@ impl MicroFmp4Writer {
         let mut next_audio_decode_time = seg.audio_decode_time.saturating_add(audio_total_ticks);
         if let Some(ref audio_kind) = seg.codec.audio_codec {
             let rate = u64::from(seg.codec.audio_sample_rate.max(8_000));
-            let expected_next_audio =
-                ((u128::from(next_video_90k) * u128::from(rate)) / u128::from(VIDEO_TIMESCALE)) as u64;
+            let expected_next_audio = ((u128::from(next_video_90k) * u128::from(rate))
+                / u128::from(VIDEO_TIMESCALE)) as u64;
             let min_gap = rate / 25;
             let max_gap = rate * (AUDIO_DISCONTINUITY_THRESHOLD_MS / 1_000);
             let valid_gop_timeline = gop_video_ms <= MAX_VALID_GOP_VIDEO_MS
@@ -700,9 +882,10 @@ impl MicroFmp4Writer {
 
             if expected_next_audio > next_audio_decode_time {
                 let deficit = expected_next_audio - next_audio_decode_time;
-                let can_pad_g711 = matches!(audio_kind, AudioCodecType::Pcma | AudioCodecType::Pcmu)
-                    && (!audio_samples.is_empty()
-                        || (!seg.audio_tfra_entries.is_empty() && gop_dur_ms >= 500));
+                let can_pad_g711 =
+                    matches!(audio_kind, AudioCodecType::Pcma | AudioCodecType::Pcmu)
+                        && (!audio_samples.is_empty()
+                            || (!seg.audio_tfra_entries.is_empty() && gop_dur_ms >= 500));
                 if can_pad_g711 && deficit >= min_gap && valid_gop_timeline {
                     if deficit > max_gap || split_after_this_gop {
                         tracing::warn!(
@@ -712,13 +895,23 @@ impl MicroFmp4Writer {
                             gop_video_ms,
                             silent_tail_ms,
                             seg.segment_id,
-                            if split_after_this_gop { " và tách phân đoạn tại keyframe kế tiếp" } else { "" }
+                            if split_after_this_gop {
+                                " và tách phân đoạn tại keyframe kế tiếp"
+                            } else {
+                                ""
+                            }
                         );
                     }
                     let channels = usize::from(seg.codec.audio_channels.max(1));
-                    let added = append_static_g711_silence(&mut audio_samples, audio_kind, deficit, channels);
+                    let added = append_static_g711_silence(
+                        &mut audio_samples,
+                        audio_kind,
+                        deficit,
+                        channels,
+                    );
                     audio_total_ticks = audio_total_ticks.saturating_add(added);
-                    next_audio_decode_time = seg.audio_decode_time.saturating_add(audio_total_ticks);
+                    next_audio_decode_time =
+                        seg.audio_decode_time.saturating_add(audio_total_ticks);
                 } else if audio_samples.is_empty() || deficit > max_gap || deficit >= min_gap {
                     if deficit > max_gap {
                         tracing::warn!(
@@ -739,8 +932,10 @@ impl MicroFmp4Writer {
                     / u128::from(rate)) as u64;
                 let extended_v_ms = ((video_total_ticks.saturating_add(excess_video_90k)) * 1_000)
                     / u64::from(VIDEO_TIMESCALE);
+                let excess_audio_ms = (excess_audio * 1_000) / rate;
                 if !video_samples.is_empty()
-                    && extended_v_ms <= gop_wall_ms.saturating_add(2_500)
+                    && (excess_audio <= rate / 2
+                        || excess_audio_ms <= gop_wall_ms.saturating_add(2_500))
                 {
                     if let Some(last_v) = video_samples.last_mut() {
                         last_v.duration_ticks = last_v
@@ -810,9 +1005,21 @@ impl MicroFmp4Writer {
         let frag_offset = seg.bytes_written;
         let frag_size = fragment.len() as u32;
         let wrote_audio_frag = seg.codec.audio_codec.is_some() && !audio_samples.is_empty();
+        let seg_id_for_err = seg.segment_id;
 
-        seg.file.write_all(&fragment)?;
-        seg.file.flush()?;
+        #[cfg(test)]
+        let injected = self.injected_io_errno.take();
+        #[cfg(not(test))]
+        let injected: Option<i32> = None;
+
+        let write_res: std::io::Result<()> = if let Some(errno) = injected {
+            Err(std::io::Error::from_raw_os_error(errno))
+        } else {
+            seg.file.write_all(&fragment).and_then(|_| seg.file.flush())
+        };
+        if let Err(err) = write_res {
+            return self.handle_disk_write_io_error(seg_id_for_err, err);
+        }
         let write_now_ms = unix_now_ms();
         self.last_disk_write_ms = write_now_ms;
         if let Some(ref shared) = self.shared_io {
@@ -834,9 +1041,12 @@ impl MicroFmp4Writer {
         seg.video_decode_time_90k = next_video_90k;
         seg.audio_decode_time = next_audio_decode_time;
 
-        seg.gop_index_blob.extend_from_slice(&frag_offset.to_le_bytes());
-        seg.gop_index_blob.extend_from_slice(&frag_size.to_le_bytes());
-        seg.gop_index_blob.extend_from_slice(&gop_dur_ms.to_le_bytes());
+        seg.gop_index_blob
+            .extend_from_slice(&frag_offset.to_le_bytes());
+        seg.gop_index_blob
+            .extend_from_slice(&frag_size.to_le_bytes());
+        seg.gop_index_blob
+            .extend_from_slice(&gop_dur_ms.to_le_bytes());
         let flags: u16 = if has_keyframe { 1 } else { 0 };
         seg.gop_index_blob.extend_from_slice(&flags.to_le_bytes());
 
@@ -868,24 +1078,59 @@ impl MicroFmp4Writer {
         let Some(mut seg) = self.active.take() else {
             return Ok(());
         };
-        if !seg.video_tfra_entries.is_empty() {
-            let mfra = build_mfra_box(&seg.video_tfra_entries, &seg.audio_tfra_entries);
-            seg.file.write_all(&mfra)?;
-            seg.bytes_written += mfra.len() as u64;
-        }
-        seg.file.flush()?;
-
+        let seg_id = seg.segment_id;
         let duration_90k = seg.video_decode_time_90k;
-        patch_moov_durations_in_file(
+        let mfra_res: std::io::Result<()> = (|| {
+            if !seg.video_tfra_entries.is_empty() {
+                let mfra = build_mfra_box(&seg.video_tfra_entries, &seg.audio_tfra_entries);
+                seg.file.write_all(&mfra)?;
+                seg.bytes_written += mfra.len() as u64;
+            }
+            seg.file.flush()
+        })();
+        if let Err(io_err) = mfra_res {
+            self.last_video_pts_90k = None;
+            self.last_video_wall_ms = None;
+            self.last_audio_pts = None;
+            self.last_audio_wall_ms = None;
+            self.last_audio_dur_samples = 0;
+            self.pending_audio_discontinuity = false;
+            return self.handle_disk_write_io_error(seg_id, io_err);
+        }
+
+        if let Err(err) = patch_moov_durations_in_file(
             seg.file.get_mut(),
             Some(seg.mvhd_duration_offset),
             Some(seg.mehd_duration_offset),
             duration_90k,
-        )?;
-        seg.file.get_mut().sync_data()?;
+        ) {
+            self.cached_volume_healthy = false;
+            self.last_mount_dev = None;
+            self.safety_paused = true;
+            self.last_video_pts_90k = None;
+            self.last_video_wall_ms = None;
+            self.last_audio_pts = None;
+            self.last_audio_wall_ms = None;
+            self.last_audio_dur_samples = 0;
+            self.pending_audio_discontinuity = false;
+            tracing::warn!(
+                "Camera #{}: lỗi cập nhật moov duration seg={}: {err}",
+                self.camera.camera_id,
+                seg_id
+            );
+            return Ok(());
+        }
+        if let Err(io_err) = seg.file.get_mut().sync_data() {
+            self.last_video_pts_90k = None;
+            self.last_video_wall_ms = None;
+            self.last_audio_pts = None;
+            self.last_audio_wall_ms = None;
+            self.last_audio_dur_samples = 0;
+            self.pending_audio_discontinuity = false;
+            return self.handle_disk_write_io_error(seg_id, io_err);
+        }
         self.mark_disk_write();
 
-        let seg_id = seg.segment_id;
         let total_dur_ms = ((duration_90k * 1_000) / u64::from(VIDEO_TIMESCALE)) as i64;
         let total_dur_ms = total_dur_ms.max(seg.last_packet_ms.saturating_sub(seg.start_time_ms));
         let end_ms = seg.start_time_ms + total_dur_ms;
@@ -919,5 +1164,260 @@ impl MicroFmp4Writer {
             size_bytes,
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bytes::Bytes;
+    use rusqlite::params;
+    use tempfile::TempDir;
+
+    use super::{MicroFmp4Writer, WriterCameraConfig, WriterVolumeConfig};
+    use crate::config::app_config::write_volume_meta;
+    use crate::db::db_batch_writer::DbBatchWriter;
+    use crate::db::sqlite_pool::SqlitePool;
+    use crate::events::event_bus::EventBus;
+    use crate::modules::ingest::media_packet::{
+        AudioCodecType, MediaPacket, PacketTrack, StreamCodecInfo, VideoCodecType,
+    };
+
+    fn test_codec_pcma_8k() -> Arc<StreamCodecInfo> {
+        Arc::new(StreamCodecInfo {
+            video_codec: VideoCodecType::H264,
+            width: 1280,
+            height: 720,
+            fps: 15,
+            video_sample_entry: Vec::new(),
+            pixel_aspect_ratio: None,
+            param_fingerprint: b"h264-pcma-8k-test".to_vec(),
+            audio_codec: Some(AudioCodecType::Pcma),
+            audio_sample_rate: 8_000,
+            audio_channels: 1,
+            audio_sample_entry: None,
+        })
+    }
+
+    async fn setup_writer_fixture() -> (TempDir, Arc<SqlitePool>, DbBatchWriter, MicroFmp4Writer) {
+        let dir = TempDir::new().unwrap();
+        let rec_dir = dir.path().join("rec");
+        std::fs::create_dir_all(&rec_dir).unwrap();
+        let db_uuid = "db-m2-writer".to_string();
+        let vol_uuid = "vol-m2-writer".to_string();
+        write_volume_meta(&rec_dir, &vol_uuid, &db_uuid, 1).unwrap();
+
+        let pool = Arc::new(SqlitePool::open_with_ram_mb(dir.path(), 956).unwrap());
+        let writer = DbBatchWriter::start(pool.open_writer_conn().unwrap());
+        let bus = EventBus::new(32);
+
+        let rec_str = rec_dir.to_string_lossy().to_string();
+        let (vol_id, cam_id): (i64, i64) = writer
+            .exec_immediate(move |conn| {
+                conn.execute(
+                    "INSERT INTO storage_volumes(uuid, name, mount_path, min_free_percent, reserved_free_bytes, status, is_default, created_at) \
+                     VALUES(?1, 'Vol', ?2, 0.0, 0, 'online', 1, 1000)",
+                    params![vol_uuid, rec_str],
+                )?;
+                let vid = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, created_at) \
+                     VALUES('cam-m2-w', 'CamM2', '10.0.0.2', 'rtsp://10.0.0.2/1', ?1, 1000)",
+                    params![vid],
+                )?;
+                let cid = conn.last_insert_rowid();
+                Ok((vid, cid))
+            })
+            .await
+            .unwrap();
+
+        let fmp4 = MicroFmp4Writer::new(
+            pool.clone(),
+            writer.clone(),
+            bus,
+            db_uuid,
+            WriterCameraConfig {
+                camera_id: cam_id,
+                camera_uuid: "cam-m2-w".to_string(),
+                stream_type: "main".to_string(),
+                record_mode: "always".to_string(),
+                record_schedule_json: "{}".to_string(),
+                rotate_secs: 300,
+                rotate_offset_sec: 0,
+            },
+            WriterVolumeConfig {
+                volume_id: vol_id,
+                volume_uuid: "vol-m2-writer".to_string(),
+                mount_path: rec_dir,
+                min_free_percent: 0.0,
+                reserved_free_bytes: 0,
+            },
+        );
+        (dir, pool, writer, fmp4)
+    }
+
+    #[tokio::test]
+    async fn micro_fmp4_avoids_spurious_split_on_rtp_audio_clock_jump_and_small_burst_offset() {
+        let (_dir, pool, writer, mut fmp4) = setup_writer_fixture().await;
+        let codec = test_codec_pcma_8k();
+        let t0 = 1_797_000_000_000i64;
+
+        // GOP 1: 30 frames (2000ms video PTS) arriving in compressed 1300ms wall-clock burst,
+        // with audio RTP jump of 1.8s when wall_delta_ms is only 70ms (must NOT inject phantom silence!)
+        // plus ~196ms audio-ahead offset (must absorb cleanly without splitting segment!).
+        for gop in 0..3i64 {
+            let g_pts = gop * 180_000;
+            let g_wall = t0 + gop * 2_000;
+            for f in 0..30i64 {
+                fmp4.write_packet(&MediaPacket {
+                    track: PacketTrack::Video,
+                    data: Bytes::from_static(&[0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21]),
+                    pts_90k: g_pts + f * 6_000,
+                    dts_90k: g_pts + f * 6_000,
+                    duration_90k: 6_000,
+                    wall_clock_ms: g_wall + (f * 1_300) / 30,
+                    is_keyframe: f == 0,
+                    codec_info: if f == 0 { Some(codec.clone()) } else { None },
+                    session_epoch: 1,
+                    rtp_loss: 0,
+                })
+                .unwrap();
+            }
+            // 31 packets * 560 samples = 17,360 samples = 2170ms (+170ms over 2000ms video)
+            for a in 0..31i64 {
+                // Inject a cumulative 1.5s RTP forward jump at GOP 0 packet #10 while wall time advances 40ms
+                let jump = if gop > 0 || a >= 10 { 135_000 } else { 0 };
+                fmp4.write_packet(&MediaPacket {
+                    track: PacketTrack::Audio,
+                    data: Bytes::from(vec![0xD5; 560]),
+                    pts_90k: g_pts + a * 6_300 + jump,
+                    dts_90k: g_pts + a * 6_300 + jump,
+                    duration_90k: 560,
+                    wall_clock_ms: g_wall + a * 40,
+                    is_keyframe: true,
+                    codec_info: Some(codec.clone()),
+                    session_epoch: 1,
+                    rtp_loss: 0,
+                })
+                .unwrap();
+            }
+        }
+        fmp4.flush_and_close().unwrap();
+
+        let seg_count: i64 = pool
+            .read(|c| {
+                c.query_row("SELECT COUNT(*) FROM recording_segments", [], |r| r.get(0))
+                    .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(
+            seg_count, 1,
+            "RTP audio clock jump & 170ms burst offset must stay in 1 continuous segment"
+        );
+        writer.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn micro_fmp4_caches_volume_health_and_pauses_gracefully_on_enospc_or_erofs() {
+        let (dir, _pool, writer, mut fmp4) = setup_writer_fixture().await;
+        let codec = test_codec_pcma_8k();
+        let t0 = 1_797_100_000_000i64;
+
+        // First GOP opens segment and populates cached_volume_healthy + last_mount_dev.
+        for gop in 0..2i64 {
+            for f in 0..25i64 {
+                fmp4.write_packet(&MediaPacket {
+                    track: PacketTrack::Video,
+                    data: Bytes::from_static(&[0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21]),
+                    pts_90k: (gop * 25 + f) * 3_600,
+                    dts_90k: (gop * 25 + f) * 3_600,
+                    duration_90k: 3_600,
+                    wall_clock_ms: t0 + (gop * 25 + f) * 80,
+                    is_keyframe: f == 0,
+                    codec_info: if f == 0 { Some(codec.clone()) } else { None },
+                    session_epoch: 1,
+                    rtp_loss: 0,
+                })
+                .unwrap();
+            }
+        }
+        assert!(fmp4.cached_volume_healthy);
+        assert!(fmp4.last_mount_dev.is_some());
+        assert!(fmp4.has_active_segment());
+
+        // Inject ENOSPC and verify graceful safety pause without panic
+        fmp4.injected_io_errno = Some(libc::ENOSPC);
+        // Trigger GOP flush with a new keyframe >= 1500ms later
+        fmp4.write_packet(&MediaPacket {
+            track: PacketTrack::Video,
+            data: Bytes::from_static(&[0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21]),
+            pts_90k: 50 * 3_600,
+            dts_90k: 50 * 3_600,
+            duration_90k: 3_600,
+            wall_clock_ms: t0 + 50 * 80,
+            is_keyframe: true,
+            codec_info: Some(codec.clone()),
+            session_epoch: 1,
+            rtp_loss: 0,
+        })
+        .unwrap();
+        assert!(fmp4.is_safety_paused());
+        assert!(!fmp4.has_active_segment());
+
+        // Inject EROFS (read-only filesystem) on segment open and verify graceful pause
+        fmp4.safety_paused = false;
+        fmp4.injected_io_errno = Some(libc::EROFS);
+        for f in 0..25i64 {
+            fmp4.write_packet(&MediaPacket {
+                track: PacketTrack::Video,
+                data: Bytes::from_static(&[0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21]),
+                pts_90k: (51 + f) * 3_600,
+                dts_90k: (51 + f) * 3_600,
+                duration_90k: 3_600,
+                wall_clock_ms: t0 + (51 + f) * 80,
+                is_keyframe: f == 0,
+                codec_info: Some(codec.clone()),
+                session_epoch: 1,
+                rtp_loss: 0,
+            })
+            .unwrap();
+        }
+        // Keyframe >= 1500ms later flushes GOP and attempts segment open (hits EROFS)
+        fmp4.write_packet(&MediaPacket {
+            track: PacketTrack::Video,
+            data: Bytes::from_static(&[0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21]),
+            pts_90k: 80 * 3_600,
+            dts_90k: 80 * 3_600,
+            duration_90k: 3_600,
+            wall_clock_ms: t0 + 80 * 80,
+            is_keyframe: true,
+            codec_info: Some(codec.clone()),
+            session_epoch: 1,
+            rtp_loss: 0,
+        })
+        .unwrap();
+        assert!(fmp4.is_safety_paused());
+        assert!(!fmp4.has_active_segment());
+
+        // Also test immediate unplug detection when mount dir is removed
+        fmp4.safety_paused = false;
+        std::fs::remove_dir_all(dir.path().join("rec")).unwrap();
+        fmp4.write_packet(&MediaPacket {
+            track: PacketTrack::Video,
+            data: Bytes::from_static(&[0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21]),
+            pts_90k: 81 * 3_600,
+            dts_90k: 81 * 3_600,
+            duration_90k: 3_600,
+            wall_clock_ms: t0 + 81 * 80,
+            is_keyframe: true,
+            codec_info: Some(codec),
+            session_epoch: 1,
+            rtp_loss: 0,
+        })
+        .unwrap();
+        assert!(fmp4.is_safety_paused());
+
+        writer.shutdown().await;
     }
 }

@@ -526,7 +526,8 @@ fn build_install(parsed: &ParsedArgs, rest: &[&str]) -> Result<CliCommand, Strin
         (None, None) => None,
         _ => {
             return Err(
-                "Cách dùng: sw install --verify-bootstrap <SHA256SUMS> <SHA256SUMS.sig>".to_string(),
+                "Cách dùng: sw install --verify-bootstrap <SHA256SUMS> <SHA256SUMS.sig>"
+                    .to_string(),
             );
         }
     };

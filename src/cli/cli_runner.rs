@@ -23,6 +23,7 @@ use crate::utils::time_formatter::unix_now_ms;
 
 use super::cli_local_daemon_client::{daemon_message, try_local_daemon_json};
 use super::cli_offline_write_guard::{acquire_lifecycle_guard, open_offline_write_session};
+use super::cli_runtime_listener::parse_bind_ip;
 use super::install_manifest::{InstallManifest, map_system_path, resolve_lifecycle_root};
 use super::lifecycle_systemctl::SystemctlControl;
 
@@ -45,7 +46,8 @@ pub use super::uninstall_scanner::format_human_bytes;
 pub(super) const SYSTEMD_SERVICE_PATH: &str = "/etc/systemd/system/swatch.service";
 pub(super) use super::install_manifest::DEFAULT_SYSTEM_DATA_DIR;
 
-pub fn parse_data_dir_from_service_content(content: &str) -> Option<PathBuf> {
+fn parse_execstart_flag(content: &str, flag: &str) -> Option<String> {
+    let eq_prefix = format!("{flag}=");
     for line in content.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with("ExecStart=") {
@@ -54,20 +56,34 @@ pub fn parse_data_dir_from_service_content(content: &str) -> Option<PathBuf> {
         let cmd = trimmed.trim_start_matches("ExecStart=").trim();
         let mut tokens = cmd.split_whitespace();
         while let Some(tok) = tokens.next() {
-            if tok == "--data-dir" {
+            if tok == flag {
                 if let Some(val) = tokens.next()
                     && !val.trim().is_empty()
                 {
-                    return Some(PathBuf::from(val.trim()));
+                    return Some(val.trim().to_string());
                 }
-            } else if let Some(val) = tok.strip_prefix("--data-dir=")
+            } else if let Some(val) = tok.strip_prefix(&eq_prefix)
                 && !val.trim().is_empty()
             {
-                return Some(PathBuf::from(val.trim()));
+                return Some(val.trim().to_string());
             }
         }
     }
     None
+}
+
+pub fn parse_data_dir_from_service_content(content: &str) -> Option<PathBuf> {
+    parse_execstart_flag(content, "--data-dir").map(PathBuf::from)
+}
+
+pub fn parse_host_from_service_content(content: &str) -> Option<String> {
+    parse_execstart_flag(content, "--host")
+}
+
+pub fn parse_port_from_service_content(content: &str) -> Option<u16> {
+    parse_execstart_flag(content, "--port")
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|&p| p >= 1024)
 }
 
 pub fn update_port_in_service_content(content: &str, new_port: u16) -> String {
@@ -232,15 +248,20 @@ fn maybe_sync_systemd_port(data_dir: &Path, new_port: u16) -> (bool, bool) {
     };
     let svc_dir = parse_data_dir_from_service_content(&content)
         .unwrap_or_else(|| map_system_path(DEFAULT_SYSTEM_DATA_DIR));
-    let same_dir = fs::canonicalize(data_dir).ok() == fs::canonicalize(&svc_dir).ok()
-        || data_dir == svc_dir;
+    let same_dir =
+        fs::canonicalize(data_dir).ok() == fs::canonicalize(&svc_dir).ok() || data_dir == svc_dir;
     if !same_dir {
         return (false, false);
     }
     let systemctl = SystemctlControl::new(sandboxed);
     let mut service_synced = false;
     if content.contains("--port") {
-        if fs::write(&svc_path, update_port_in_service_content(&content, new_port)).is_err() {
+        if fs::write(
+            &svc_path,
+            update_port_in_service_content(&content, new_port),
+        )
+        .is_err()
+        {
             return (false, false);
         }
         systemctl.daemon_reload();
@@ -317,19 +338,18 @@ pub async fn run_backup_config_command(
             db_path.display()
         )));
     }
-    let target = output.unwrap_or_else(|| {
-        data_dir.join(format!("swatch-config-backup-{}.db", unix_now_ms()))
-    });
+    let target = output
+        .unwrap_or_else(|| data_dir.join(format!("swatch-config-backup-{}.db", unix_now_ms())));
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    let target_str = target.to_string_lossy().replace('\'', "''");
+    let target_str = target.to_string_lossy().into_owned();
     let conn = Connection::open_with_flags(
         &db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.busy_timeout(Duration::from_secs(10))?;
-    conn.execute(&format!("VACUUM INTO '{target_str}'"), [])?;
+    conn.execute("VACUUM INTO ?1", params![target_str])?;
     Ok(target)
 }
 
@@ -463,9 +483,9 @@ pub async fn bind_listener_with_fallback(
     strict_port: bool,
     writer: &DbBatchWriter,
 ) -> Result<(tokio::net::TcpListener, u16, bool), AppError> {
-    let primary_addr: SocketAddr = format!("{host}:{preferred_port}")
-        .parse()
-        .map_err(|e| AppError::BadRequest(format!("Địa chỉ bind không hợp lệ: {e}")))?;
+    let bind_ip = parse_bind_ip(host)
+        .ok_or_else(|| AppError::BadRequest(format!("Địa chỉ bind không hợp lệ: {host}")))?;
+    let primary_addr = SocketAddr::new(bind_ip, preferred_port);
 
     match tokio::net::TcpListener::bind(primary_addr).await {
         Ok(listener) => return Ok((listener, preferred_port, false)),
@@ -478,9 +498,7 @@ pub async fn bind_listener_with_fallback(
     }
 
     for cand in fallback_port_candidates(preferred_port) {
-        let cand_addr: SocketAddr = format!("{host}:{cand}")
-            .parse()
-            .map_err(|e| AppError::BadRequest(format!("Địa chỉ bind không hợp lệ: {e}")))?;
+        let cand_addr = SocketAddr::new(bind_ip, cand);
         match tokio::net::TcpListener::bind(cand_addr).await {
             Ok(listener) => {
                 persist_server_port(writer, cand).await?;
@@ -538,7 +556,11 @@ pub async fn run_update_command_with_options(
     #[cfg(target_os = "linux")]
     let target_bin_override = {
         let sys_bin = PathBuf::from("/usr/local/bin/swatch");
-        if sys_bin.exists() { Some(sys_bin) } else { None }
+        if sys_bin.exists() {
+            Some(sys_bin)
+        } else {
+            None
+        }
     };
     #[cfg(not(target_os = "linux"))]
     let target_bin_override: Option<PathBuf> = None;

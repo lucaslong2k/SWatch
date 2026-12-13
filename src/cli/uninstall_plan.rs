@@ -53,8 +53,16 @@ impl UninstallPlan {
                 choices.purges_videos_of(volume),
             ));
         }
-        lines.extend(group_line("ảnh/snapshot/clip bằng chứng", inventory.media, choices.media));
-        lines.extend(group_line("cơ sở dữ liệu & sao lưu cấu hình", inventory.db, choices.db));
+        lines.extend(group_line(
+            "ảnh/snapshot/clip bằng chứng",
+            inventory.media,
+            choices.media,
+        ));
+        lines.extend(group_line(
+            "cơ sở dữ liệu & sao lưu cấu hình",
+            inventory.db,
+            choices.db,
+        ));
         lines.extend(group_line("tệp nhật ký", inventory.logs, choices.logs));
         lines.push(if choices.remove_account {
             "Xóa tài khoản và nhóm hệ thống swatch".to_string()
@@ -65,7 +73,9 @@ impl UninstallPlan {
     }
 
     pub fn render_text(&self) -> String {
-        let mut out = String::from("[dry-run] Kế hoạch gỡ cài đặt SWatch — không có thay đổi nào được ghi vào hệ thống:\n");
+        let mut out = String::from(
+            "[dry-run] Kế hoạch gỡ cài đặt SWatch — không có thay đổi nào được ghi vào hệ thống:\n",
+        );
         for line in &self.lines {
             out.push_str(&format!("  - {line}\n"));
         }

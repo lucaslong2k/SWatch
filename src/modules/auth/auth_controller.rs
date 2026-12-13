@@ -64,7 +64,11 @@ pub async fn handle_login(
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, AppError> {
     let res = login(&state, req, &client_ctx.client_ip).await?;
-    Ok(build_session_response(res, &client_ctx.proto, "Đăng nhập thành công"))
+    Ok(build_session_response(
+        res,
+        &client_ctx.proto,
+        "Đăng nhập thành công",
+    ))
 }
 
 pub async fn handle_refresh(
@@ -73,26 +77,34 @@ pub async fn handle_refresh(
     user: AuthUser,
 ) -> Result<Response, AppError> {
     let res = refresh_session(&state, &user)?;
-    Ok(build_session_response(res, &client_ctx.proto, "Làm mới phiên thành công"))
+    Ok(build_session_response(
+        res,
+        &client_ctx.proto,
+        "Làm mới phiên thành công",
+    ))
 }
 
-pub async fn handle_logout() -> impl IntoResponse {
+pub async fn handle_logout(client_ctx: ClientContext) -> impl IntoResponse {
+    let secure_flag = if client_ctx.proto == "https" {
+        "; Secure"
+    } else {
+        ""
+    };
     let mut response = ApiResponse::ok(serde_json::json!({}), "Đã đăng xuất").into_response();
-    let clear = format!("{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
-    let clear_hint = "swatch_logged_in=; SameSite=Strict; Path=/; Max-Age=0";
+    let clear = format!(
+        "{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure_flag}"
+    );
+    let clear_hint = format!("swatch_logged_in=; SameSite=Strict; Path=/; Max-Age=0{secure_flag}");
     if let Ok(val) = HeaderValue::from_str(&clear) {
         response.headers_mut().append(header::SET_COOKIE, val);
     }
-    if let Ok(val) = HeaderValue::from_str(clear_hint) {
+    if let Ok(val) = HeaderValue::from_str(&clear_hint) {
         response.headers_mut().append(header::SET_COOKIE, val);
     }
     response
 }
 
-pub async fn handle_me(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<MeResponseDto> {
+pub async fn handle_me(State(state): State<AppState>, user: AuthUser) -> ApiResult<MeResponseDto> {
     let dto = get_me(&state, &user)?;
     Ok(ApiResponse::ok(dto, "OK"))
 }
@@ -128,7 +140,11 @@ pub async fn handle_change_password(
     Json(req): Json<ChangePasswordRequest>,
 ) -> Result<Response, AppError> {
     let res = change_own_password(&state, &user, req).await?;
-    Ok(build_session_response(res, &client_ctx.proto, "Đổi mật khẩu thành công"))
+    Ok(build_session_response(
+        res,
+        &client_ctx.proto,
+        "Đổi mật khẩu thành công",
+    ))
 }
 
 pub async fn handle_list_users(

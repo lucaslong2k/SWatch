@@ -54,7 +54,7 @@ export function MultiCamGrid({
               <button
                 type="button"
                 onClick={() => onSelectFocus(cam.id)}
-                class="absolute bottom-2 left-2 z-20 px-2 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10px] font-semibold shadow cursor-pointer"
+                class="absolute top-11 left-2.5 z-20 px-2 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10px] font-semibold shadow cursor-pointer"
               >
                 ★ {t.value('focusCameraBtn')}
               </button>

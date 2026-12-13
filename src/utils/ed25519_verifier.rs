@@ -128,8 +128,14 @@ mod tests {
 
     #[test]
     fn canonical_manifest_payload_is_order_independent() {
-        let a = [("linux-x86_64", "u1", 10, "s1"), ("linux-armv7", "u2", 20, "s2")];
-        let b = [("linux-armv7", "u2", 20, "s2"), ("linux-x86_64", "u1", 10, "s1")];
+        let a = [
+            ("linux-x86_64", "u1", 10, "s1"),
+            ("linux-armv7", "u2", 20, "s2"),
+        ];
+        let b = [
+            ("linux-armv7", "u2", 20, "s2"),
+            ("linux-x86_64", "u1", 10, "s1"),
+        ];
         let make = |assets: &[(&str, &str, u64, &str)]| {
             canonical_manifest_payload(&CanonicalManifestFields {
                 version: "1.0.1",

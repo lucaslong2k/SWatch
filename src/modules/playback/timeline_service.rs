@@ -136,7 +136,9 @@ fn query_segment_candidates(
     Ok(rows)
 }
 
-fn filter_existing_segments(candidates: Vec<TimelineSegmentCandidate>) -> Vec<TimelineSegmentSummary> {
+fn filter_existing_segments(
+    candidates: Vec<TimelineSegmentCandidate>,
+) -> Vec<TimelineSegmentSummary> {
     candidates
         .into_iter()
         .filter(|cand| {

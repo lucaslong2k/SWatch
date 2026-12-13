@@ -1,11 +1,14 @@
 {
   "name": "swatch-web",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "check:i18n": "node scripts/checkI18n.mjs",
+    "lint": "node scripts/lint.mjs",
+    "typecheck": "node scripts/typecheck.mjs",
+    "test": "node --test scripts/unitTests.test.mjs",
     "build": "npm run check:i18n && vite build && node scripts/compressDist.js"
   },
   "dependencies": {

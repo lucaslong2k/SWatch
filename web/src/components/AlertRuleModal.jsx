@@ -41,6 +41,14 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !saving) onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [saving, onClose]);
+
+  useEffect(() => {
     if (!cameraId) {
       setZones([]);
       setZoneId('');
@@ -103,16 +111,28 @@ export function AlertRuleModal({ rule, cameras, channels, onSaved, onClose }) {
   };
 
   return (
-    <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div class="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] p-5 shadow-xl space-y-4">
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      onClick={() => {
+        if (!saving) onClose?.();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="alert-rule-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        class="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] p-5 shadow-xl space-y-4"
+      >
         <div class="flex items-center justify-between gap-2">
-          <h3 class="text-base font-bold text-slate-900 dark:text-white">
+          <h3 id="alert-rule-modal-title" class="text-base font-bold text-slate-900 dark:text-white">
             {isEdit ? t.value('editRuleTitle') : t.value('addRuleBtn')}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
+            aria-label={t.value('close')}
+            class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
           >
             <X class="w-4 h-4" />
           </button>

@@ -23,6 +23,7 @@ pub mod cli_release_sign;
 pub mod cli_repair;
 pub mod cli_runner;
 pub mod cli_runtime_health;
+pub mod cli_runtime_listener;
 pub mod cli_storage_ops;
 pub mod cli_system_ops;
 pub mod cli_uninstall;

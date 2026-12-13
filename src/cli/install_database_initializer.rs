@@ -53,7 +53,9 @@ async fn initialize_with_writer(
     if let Some(requested) = req.recordings_dir {
         if boot.admin_created {
             let bound = bind_default_recordings_dir(writer, &boot.db_uuid, requested).await?;
-            let stale = bound.previous_mount.join(crate::config::app_config::VOLUME_META_FILENAME);
+            let stale = bound
+                .previous_mount
+                .join(crate::config::app_config::VOLUME_META_FILENAME);
             remove_path_if_exists(&stale)?;
             let _ = std::fs::remove_dir(&bound.previous_mount);
             default_volume_path = bound.new_mount;

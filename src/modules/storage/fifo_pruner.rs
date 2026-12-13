@@ -46,6 +46,29 @@ pub fn enforce_volume_safety_and_prune(
     volume_id: i64,
     db_uuid: &str,
 ) -> Result<PruneOutcome, AppError> {
+    enforce_volume_safety_and_prune_inner(pool, writer, event_bus, volume_id, db_uuid, true)
+}
+
+/// Fast path invoked by `MicroFmp4Writer` on safety-floor / `ENOSPC` checks: prunes expired/FIFO
+/// segments and updates volume status without scanning `audit_logs`.
+pub fn enforce_volume_safety_and_prune_segments(
+    pool: &SqlitePool,
+    writer: &DbBatchWriter,
+    event_bus: &EventBus,
+    volume_id: i64,
+    db_uuid: &str,
+) -> Result<PruneOutcome, AppError> {
+    enforce_volume_safety_and_prune_inner(pool, writer, event_bus, volume_id, db_uuid, false)
+}
+
+fn enforce_volume_safety_and_prune_inner(
+    pool: &SqlitePool,
+    writer: &DbBatchWriter,
+    event_bus: &EventBus,
+    volume_id: i64,
+    db_uuid: &str,
+    prune_audit_logs: bool,
+) -> Result<PruneOutcome, AppError> {
     let policy = pool.read(|conn| {
         conn.query_row(
             "SELECT uuid, mount_path, max_quota_bytes, reserved_free_bytes, min_free_percent, \
@@ -79,14 +102,14 @@ pub fn enforce_volume_safety_and_prune(
     )?;
 
     if !health.mount_accessible {
-        writer.exec_blocking(move |conn| {
-            conn.execute(
-                "UPDATE storage_volumes SET status = 'offline' WHERE id = ?1",
-                params![volume_id],
-            )?;
-            Ok(())
-        })?;
         if policy.prev_status != "offline" {
+            writer.exec_blocking(move |conn| {
+                conn.execute(
+                    "UPDATE storage_volumes SET status = 'offline' WHERE id = ?1",
+                    params![volume_id],
+                )?;
+                Ok(())
+            })?;
             event_bus.publish(SystemEvent::StorageVolumeOffline {
                 volume_id,
                 mount_path: policy.mount_path.clone(),
@@ -113,14 +136,14 @@ pub fn enforce_volume_safety_and_prune(
     }
 
     if !health.meta_valid {
-        writer.exec_blocking(move |conn| {
-            conn.execute(
-                "UPDATE storage_volumes SET status = 'missing_meta' WHERE id = ?1",
-                params![volume_id],
-            )?;
-            Ok(())
-        })?;
         if policy.prev_status != "missing_meta" {
+            writer.exec_blocking(move |conn| {
+                conn.execute(
+                    "UPDATE storage_volumes SET status = 'missing_meta' WHERE id = ?1",
+                    params![volume_id],
+                )?;
+                Ok(())
+            })?;
             event_bus.publish(SystemEvent::StorageVolumeOffline {
                 volume_id,
                 mount_path: policy.mount_path.clone(),
@@ -178,10 +201,12 @@ pub fn enforce_volume_safety_and_prune(
         Ok(rows)
     })?;
 
-    for (seg_id, rel_path, size) in expired {
-        delete_one_segment(pool, writer, data_dir.as_deref(), mount_path, seg_id, &rel_path)?;
-        deleted_segments += 1;
-        freed_bytes += size;
+    if !expired.is_empty() {
+        for &(_, _, size) in &expired {
+            deleted_segments += 1;
+            freed_bytes += size;
+        }
+        delete_segments_batch(pool, writer, data_dir.as_deref(), mount_path, &expired)?;
     }
 
     // 2. Prune FIFO while Safety Floor or max_quota_bytes is breached (again NEVER touching is_pinned = 1)
@@ -227,12 +252,12 @@ pub fn enforce_volume_safety_and_prune(
             break;
         }
 
-        for (seg_id, rel_path, size) in candidates {
-            delete_one_segment(pool, writer, data_dir.as_deref(), mount_path, seg_id, &rel_path)?;
+        for &(_, _, size) in &candidates {
             deleted_segments += 1;
             freed_bytes += size;
             volume_used_bytes = volume_used_bytes.saturating_sub(size);
         }
+        delete_segments_batch(pool, writer, data_dir.as_deref(), mount_path, &candidates)?;
 
         current_health = check_volume_health(
             mount_path,
@@ -250,13 +275,15 @@ pub fn enforce_volume_safety_and_prune(
 
     let paused = current_health.safety_floor_reached;
     let new_status = if paused { "full_paused" } else { "online" };
-    writer.exec_blocking(move |conn| {
-        conn.execute(
-            "UPDATE storage_volumes SET status = ?1 WHERE id = ?2",
-            params![new_status, volume_id],
-        )?;
-        Ok(())
-    })?;
+    if policy.prev_status != new_status {
+        writer.exec_blocking(move |conn| {
+            conn.execute(
+                "UPDATE storage_volumes SET status = ?1 WHERE id = ?2",
+                params![new_status, volume_id],
+            )?;
+            Ok(())
+        })?;
+    }
 
     if paused {
         event_bus.publish(SystemEvent::StorageSafetyFloorHit {
@@ -323,16 +350,18 @@ pub fn enforce_volume_safety_and_prune(
     }
 
     // 4. Bound long-term audit_logs retention (<= 90 days and max 10,000 newest rows)
-    let audit_cutoff_ms = now_ms - 90 * 86_400_000;
-    writer.exec_blocking(move |conn| {
-        conn.execute(
-            "DELETE FROM audit_logs \
-             WHERE created_at < ?1 \
-                OR id NOT IN (SELECT id FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 10000)",
-            params![audit_cutoff_ms],
-        )?;
-        Ok(())
-    })?;
+    if prune_audit_logs {
+        let audit_cutoff_ms = now_ms - 90 * 86_400_000;
+        writer.exec_blocking(move |conn| {
+            conn.execute(
+                "DELETE FROM audit_logs \
+                 WHERE created_at < ?1 \
+                    OR id NOT IN (SELECT id FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 10000)",
+                params![audit_cutoff_ms],
+            )?;
+            Ok(())
+        })?;
+    }
 
     Ok(PruneOutcome {
         deleted_segments,
@@ -353,7 +382,8 @@ pub fn spawn_storage_pruner_loop(state: AppState) -> tokio::task::JoinHandle<()>
             let vol_ids: Vec<i64> = state
                 .pool
                 .read(|conn| {
-                    let mut stmt = conn.prepare("SELECT id FROM storage_volumes ORDER BY id ASC")?;
+                    let mut stmt =
+                        conn.prepare("SELECT id FROM storage_volumes ORDER BY id ASC")?;
                     let rows = stmt
                         .query_map([], |r| r.get::<_, i64>(0))?
                         .collect::<Result<Vec<_>, _>>()?;
@@ -397,40 +427,148 @@ fn remove_event_thumbnail_file(data_dir: Option<&Path>, mount_path: &Path, thumb
     }
 }
 
-fn delete_one_segment(
+fn delete_segments_batch(
     pool: &SqlitePool,
     writer: &DbBatchWriter,
     data_dir: Option<&Path>,
     mount_path: &Path,
-    seg_id: i64,
-    rel_path: &str,
+    segments: &[(i64, String, u64)],
 ) -> Result<(), AppError> {
-    if let Ok(abs) = resolve_inside_base(mount_path, rel_path)
-        && abs.exists()
-    {
-        let _ = fs::remove_file(&abs);
+    if segments.is_empty() {
+        return Ok(());
     }
-    let seg_thumbs: Vec<String> = pool
+    let mut seg_ids = Vec::with_capacity(segments.len());
+    for (seg_id, rel_path, _) in segments {
+        if let Ok(abs) = resolve_inside_base(mount_path, rel_path)
+            && abs.exists()
+        {
+            let _ = fs::remove_file(&abs);
+        }
+        seg_ids.push(*seg_id);
+    }
+
+    let thumbs: Vec<String> = pool
         .read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT thumbnail_path FROM events \
                  WHERE segment_id = ?1 AND is_pinned = 0 AND thumbnail_path IS NOT NULL",
             )?;
-            let rows = stmt
-                .query_map(params![seg_id], |r| r.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(rows)
+            let mut collected = Vec::new();
+            for &sid in &seg_ids {
+                let rows = stmt
+                    .query_map(params![sid], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                collected.extend(rows);
+            }
+            Ok(collected)
         })
         .unwrap_or_default();
-    for thumb in seg_thumbs {
+
+    for thumb in thumbs {
         remove_event_thumbnail_file(data_dir, mount_path, &thumb);
     }
+
     writer.exec_blocking(move |conn| {
-        conn.execute(
-            "DELETE FROM events WHERE segment_id = ?1 AND is_pinned = 0",
-            params![seg_id],
-        )?;
-        conn.execute("DELETE FROM recording_segments WHERE id = ?1", params![seg_id])?;
+        let mut del_ev =
+            conn.prepare("DELETE FROM events WHERE segment_id = ?1 AND is_pinned = 0")?;
+        let mut del_seg = conn.prepare("DELETE FROM recording_segments WHERE id = ?1")?;
+        for sid in seg_ids {
+            del_ev.execute(params![sid])?;
+            del_seg.execute(params![sid])?;
+        }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+    use tempfile::TempDir;
+
+    use super::enforce_volume_safety_and_prune;
+    use crate::config::app_config::write_volume_meta;
+    use crate::db::db_batch_writer::DbBatchWriter;
+    use crate::db::sqlite_pool::SqlitePool;
+    use crate::events::event_bus::EventBus;
+
+    #[tokio::test]
+    async fn fifo_pruner_batches_deletes_preserves_pinned_and_pauses_on_floor() {
+        let dir = TempDir::new().unwrap();
+        let vol_dir = dir.path().join("rec");
+        std::fs::create_dir_all(&vol_dir).unwrap();
+        let db_uuid = "db-prune-test";
+        let vol_uuid = "vol-prune-test";
+        write_volume_meta(&vol_dir, vol_uuid, db_uuid, 1).unwrap();
+
+        let pool = SqlitePool::open_with_ram_mb(dir.path(), 956).unwrap();
+        let writer = DbBatchWriter::start(pool.open_writer_conn().unwrap());
+        let bus = EventBus::new(32);
+
+        let vol_path_str = vol_dir.to_string_lossy().to_string();
+        let vol_id: i64 = writer
+            .exec_immediate(move |conn| {
+                conn.execute(
+                    "INSERT INTO storage_volumes(uuid, name, mount_path, max_quota_bytes, reserved_free_bytes, min_free_percent, status, is_default, created_at) \
+                     VALUES(?1, 'TestVol', ?2, 100, 0, 0.0, 'online', 1, 1000)",
+                    params![vol_uuid, vol_path_str],
+                )?;
+                let vid = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, created_at) \
+                     VALUES('cam-p', 'CamP', '10.0.0.10', 'rtsp://10.0.0.10/1', ?1, 1000)",
+                    params![vid],
+                )?;
+                let cid = conn.last_insert_rowid();
+                for idx in 0..3i64 {
+                    let is_pinned = i64::from(idx == 0);
+                    conn.execute(
+                        "INSERT INTO recording_segments(camera_id, volume_id, stream_type, relative_path, start_time_ms, end_time_ms, duration_ms, size_bytes, video_codec, is_pinned, status, created_at) \
+                         VALUES(?1, ?2, 'main', ?3, ?4, ?5, 1000, 200, 'h264', ?6, 'completed', 1000)",
+                        params![
+                            cid,
+                            vid,
+                            format!("cam-p/seg_{idx}.mp4"),
+                            1_000_000 + idx * 1000,
+                            1_001_000 + idx * 1000,
+                            is_pinned
+                        ],
+                    )?;
+                }
+                Ok(vid)
+            })
+            .await
+            .unwrap();
+
+        std::fs::create_dir_all(vol_dir.join("cam-p")).unwrap();
+        for idx in 0..3 {
+            std::fs::write(vol_dir.join(format!("cam-p/seg_{idx}.mp4")), b"test").unwrap();
+        }
+
+        let outcome =
+            enforce_volume_safety_and_prune(&pool, &writer, &bus, vol_id, db_uuid).unwrap();
+        assert_eq!(outcome.deleted_segments, 2);
+        assert!(!outcome.paused_for_safety_floor);
+        assert!(
+            vol_dir.join("cam-p/seg_0.mp4").exists(),
+            "pinned segment must survive"
+        );
+        assert!(!vol_dir.join("cam-p/seg_1.mp4").exists());
+        assert!(!vol_dir.join("cam-p/seg_2.mp4").exists());
+
+        writer
+            .exec_immediate(move |conn| {
+                conn.execute(
+                    "UPDATE storage_volumes SET min_free_percent = 100.0 WHERE id = ?1",
+                    params![vol_id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let floor_outcome =
+            enforce_volume_safety_and_prune(&pool, &writer, &bus, vol_id, db_uuid).unwrap();
+        assert!(floor_outcome.paused_for_safety_floor);
+
+        writer.shutdown().await;
+    }
 }

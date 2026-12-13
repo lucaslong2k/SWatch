@@ -108,6 +108,16 @@ pub async fn handle_live_fmp4_http(
 
     let gop = std::mem::take(&mut sub.latest_gop);
     let initial_epoch = gop.last().map(|p| p.session_epoch);
+    let initial_video_pts = gop
+        .iter()
+        .rev()
+        .find(|p| p.track == PacketTrack::Video)
+        .map(|p| p.pts_90k);
+    let initial_audio_pts = gop
+        .iter()
+        .rev()
+        .find(|p| p.track == PacketTrack::Audio)
+        .map(|p| p.pts_90k);
     let mse_mode = query.mse == Some(1);
     let strip_g711_for_mse = mse_mode
         && matches!(
@@ -118,12 +128,16 @@ pub async fn handle_live_fmp4_http(
         mux_live_fmp4_bootstrap_with_policy(&codec, &gop, include_audio, mse_mode);
     let initial_fingerprint = codec.param_fingerprint.clone();
 
+    const PTS_RESET_THRESHOLD_90K: i64 = 90_000 * 5;
+
     struct StreamState {
         muxer: Fmp4LiveMuxer,
         sub: LiveStreamSubscription,
         bootstrap: Option<Bytes>,
         active_epoch: Option<u64>,
         active_fingerprint: Vec<u8>,
+        last_video_pts: Option<i64>,
+        last_audio_pts: Option<i64>,
         awaiting_keyframe: bool,
     }
 
@@ -137,6 +151,8 @@ pub async fn handle_live_fmp4_http(
         },
         active_epoch: initial_epoch,
         active_fingerprint: initial_fingerprint,
+        last_video_pts: initial_video_pts,
+        last_audio_pts: initial_audio_pts,
         awaiting_keyframe: false,
     };
 
@@ -148,18 +164,42 @@ pub async fn handle_live_fmp4_http(
         loop {
             match st.sub.rx.recv().await {
                 Ok(pkt) => {
-                    if st.active_epoch.is_some_and(|e| e != pkt.session_epoch) {
+                    let epoch_changed = st.active_epoch.is_some_and(|e| e != pkt.session_epoch);
+                    let pts_reset = pkt.track == PacketTrack::Video
+                        && st.last_video_pts.is_some_and(|prev| {
+                            prev.saturating_sub(pkt.pts_90k) > PTS_RESET_THRESHOLD_90K
+                        });
+                    if epoch_changed || pts_reset {
                         st.muxer.discard_pending_for_resync();
+                        st.last_video_pts = None;
+                        st.last_audio_pts = None;
                         st.active_epoch = Some(pkt.session_epoch);
                         st.awaiting_keyframe = true;
                     } else if st.active_epoch.is_none() {
                         st.active_epoch = Some(pkt.session_epoch);
+                    }
+                    if let Some(prev_v) = st.last_video_pts
+                        && pkt.track == PacketTrack::Video
+                        && pkt.pts_90k <= prev_v
+                    {
+                        continue;
+                    }
+                    if let Some(prev_a) = st.last_audio_pts
+                        && pkt.track == PacketTrack::Audio
+                        && pkt.pts_90k <= prev_a
+                    {
+                        continue;
                     }
                     if st.awaiting_keyframe {
                         if pkt.track != PacketTrack::Video || !pkt.is_keyframe {
                             continue;
                         }
                         st.awaiting_keyframe = false;
+                    }
+                    if pkt.track == PacketTrack::Video {
+                        st.last_video_pts = Some(pkt.pts_90k);
+                    } else {
+                        st.last_audio_pts = Some(pkt.pts_90k);
                     }
                     if let Some(ref c) = pkt.codec_info
                         && !c.param_fingerprint.is_empty()
@@ -189,6 +229,8 @@ pub async fn handle_live_fmp4_http(
                 }
                 Err(RecvError::Lagged(_)) => {
                     st.muxer.discard_pending_for_resync();
+                    st.last_video_pts = None;
+                    st.last_audio_pts = None;
                     st.awaiting_keyframe = true;
                 }
                 Err(RecvError::Closed) => return None,

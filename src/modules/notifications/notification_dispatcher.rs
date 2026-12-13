@@ -92,11 +92,13 @@ pub async fn deliver_to_single_channel(
                     .await
             }
             "zalo_bot" | "zalo_oa" | "zalo_bridge" => {
-                let notifier = ZaloNotifier::from_channel_and_config(&chan.logical_type, &chan.config)?;
+                let notifier =
+                    ZaloNotifier::from_channel_and_config(&chan.logical_type, &chan.config)?;
                 notifier.send_alert_with_snapshot(alert, jpeg_bytes).await
             }
             "discord" | "webhook" => {
-                let channel = WebhookChannel::from_channel_and_config(&chan.logical_type, &chan.config)?;
+                let channel =
+                    WebhookChannel::from_channel_and_config(&chan.logical_type, &chan.config)?;
                 channel.send_alert_with_snapshot(alert, jpeg_bytes).await
             }
             other => Err(AppError::BadRequest(format!(
@@ -207,7 +209,11 @@ pub async fn dispatch_event_by_id(state: &AppState, event_id: i64) {
             ev.camera_name.clone()
         },
         title: format!("{} ({:.0}%)", ev.label, ev.confidence * 100.0),
-        message: format!("Loại sự kiện: {} • Độ tin cậy {:.0}%", ev.event_type, ev.confidence * 100.0),
+        message: format!(
+            "Loại sự kiện: {} • Độ tin cậy {:.0}%",
+            ev.event_type,
+            ev.confidence * 100.0
+        ),
         snapshot_path: None,
         clip_path: None,
         timestamp_ms: ev.start_time_ms,
@@ -237,8 +243,12 @@ pub async fn dispatch_event_by_id(state: &AppState, event_id: i64) {
         let snap_ref = if chan.attach_snapshot {
             if cached_snap.is_none() {
                 cached_snap = Some(
-                    resolve_redacted_event_snapshot(state, ev.camera_id, ev.thumbnail_path.as_deref())
-                        .await,
+                    resolve_redacted_event_snapshot(
+                        state,
+                        ev.camera_id,
+                        ev.thumbnail_path.as_deref(),
+                    )
+                    .await,
                 );
             }
             cached_snap.as_ref().and_then(|o| o.as_deref())
@@ -249,7 +259,8 @@ pub async fn dispatch_event_by_id(state: &AppState, event_id: i64) {
         let clip_ref = if chan.attach_clip && chan.logical_type == "telegram" {
             if cached_clip.is_none() {
                 let from = (ev.start_time_ms - 5_000).max(0);
-                let to = (ev.end_time_ms.max(ev.start_time_ms + 5_000)).min(ev.start_time_ms + 15_000);
+                let to =
+                    (ev.end_time_ms.max(ev.start_time_ms + 5_000)).min(ev.start_time_ms + 15_000);
                 let res = splice_clip_bytes_bounded(
                     state,
                     ev.camera_id,
@@ -404,7 +415,10 @@ pub async fn sync_event_evidence_offsite(
         resolve_redacted_event_snapshot(state, ev.camera_id, ev.thumbnail_path.as_deref()).await
     {
         let jpg_key = format!("{base_key}.jpg");
-        match uploader.put_single_object(&jpg_key, &snap_bytes, "image/jpeg").await {
+        match uploader
+            .put_single_object(&jpg_key, &snap_bytes, "image/jpeg")
+            .await
+        {
             Ok(resolved_key) => {
                 uploaded_primary = Some(resolved_key);
             }
@@ -417,8 +431,7 @@ pub async fn sync_event_evidence_offsite(
     if let Ok(plan) = build_splice_plan(state, ev.camera_id, from_ms, to_ms, None, false).await {
         let footer = plan.mfra_footer.clone();
         let total_len = plan.total_byte_len;
-        let stream = stream_spliced_plan(plan, Some(footer))
-            .map_err(std::io::Error::other);
+        let stream = stream_spliced_plan(plan, Some(footer)).map_err(std::io::Error::other);
         let reader: Pin<Box<dyn AsyncRead + Send>> = Box::pin(StreamReader::new(stream));
         let mp4_key = format!("{base_key}.mp4");
         match uploader.upload_evidence(&mp4_key, reader, total_len).await {
@@ -442,7 +455,9 @@ pub async fn sync_event_evidence_offsite(
     } else {
         update_event_offsite_state(state, ev.id, ev.camera_id, "failed", None).await;
         Err(last_err.unwrap_or_else(|| {
-            AppError::NotFound("Sự kiện chưa có ảnh snapshot hoặc đoạn video để tải lên Cloud".into())
+            AppError::NotFound(
+                "Sự kiện chưa có ảnh snapshot hoặc đoạn video để tải lên Cloud".into(),
+            )
         }))
     }
 }
@@ -565,7 +580,9 @@ pub fn spawn_notification_dispatcher_loop(state: AppState) -> tokio::task::JoinH
                                 &st,
                                 "storage_floor",
                                 "Cảnh báo Sàn An toàn Ổ đĩa OS",
-                                &format!("{mount_path} chỉ còn {free_percent:.1}% dung lượng trống"),
+                                &format!(
+                                    "{mount_path} chỉ còn {free_percent:.1}% dung lượng trống"
+                                ),
                                 unix_now_ms(),
                             )
                             .await;

@@ -781,4 +781,13 @@ export default {
   storageFolderSelectedExistingToast: 'Selected existing folder "{name}"',
   storageRefreshDevicesBtn: 'Refresh drives',
   storageLabelPrefix: 'Label: {label}',
+  copyFailedToast: 'Could not copy to clipboard',
+  errInvalidBackupJson: 'Invalid or corrupted JSON backup file.',
+  loadFailedTitle: 'Failed to load data. Please try again.',
+  noStorageVolumes: 'No storage volumes configured yet.',
+  addFirstVolumeDesc: 'Choose a drive or local directory to store recordings safely.',
+  thumbnailUnavailable: 'Event snapshot could not be loaded.',
+  ariaDismiss: 'Dismiss notification',
+  ariaToggleVisibility: 'Toggle visibility',
+  emptyStorageSubfolders: 'No subfolders found in this directory.',
 };

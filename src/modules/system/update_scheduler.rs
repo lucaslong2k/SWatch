@@ -90,12 +90,7 @@ impl UpdateScheduler {
         self.jitter_secs
     }
 
-    pub fn is_check_due(
-        &self,
-        now_ms: i64,
-        last_checked_ms: i64,
-        check_times: &[String],
-    ) -> bool {
+    pub fn is_check_due(&self, now_ms: i64, last_checked_ms: i64, check_times: &[String]) -> bool {
         let parsed = match parse_check_times_list(check_times) {
             Ok(list) => list,
             Err(_) => return false,
@@ -163,12 +158,12 @@ pub fn parse_check_time(raw: &str) -> Result<LocalClockTime, AppError> {
             "Mốc giờ kiểm tra '{raw}' không hợp lệ (bắt buộc định dạng HH:MM, ví dụ 00:00, 12:00)"
         )));
     }
-    let hour: u8 = trimmed[0..2].parse().map_err(|_| {
-        AppError::BadRequest(format!("Giờ không hợp lệ trong '{raw}'"))
-    })?;
-    let minute: u8 = trimmed[3..5].parse().map_err(|_| {
-        AppError::BadRequest(format!("Phút không hợp lệ trong '{raw}'"))
-    })?;
+    let hour: u8 = trimmed[0..2]
+        .parse()
+        .map_err(|_| AppError::BadRequest(format!("Giờ không hợp lệ trong '{raw}'")))?;
+    let minute: u8 = trimmed[3..5]
+        .parse()
+        .map_err(|_| AppError::BadRequest(format!("Phút không hợp lệ trong '{raw}'")))?;
     if hour > 23 || minute > 59 {
         return Err(AppError::BadRequest(format!(
             "Mốc giờ '{raw}' ngoài phạm vi 00:00..=23:59"
@@ -211,9 +206,8 @@ pub fn parse_check_times_input(raw: &str) -> Result<Vec<String>, AppError> {
         ));
     }
     if trimmed.starts_with('[') {
-        let list: Vec<String> = serde_json::from_str(trimmed).map_err(|_| {
-            AppError::BadRequest("JSON update_check_times không hợp lệ".into())
-        })?;
+        let list: Vec<String> = serde_json::from_str(trimmed)
+            .map_err(|_| AppError::BadRequest("JSON update_check_times không hợp lệ".into()))?;
         return normalize_check_times_list(&list);
     }
     let parts: Vec<String> = trimmed
@@ -241,13 +235,7 @@ fn local_tm_for(unix_secs: i64) -> Option<libc::tm> {
     Some(out)
 }
 
-fn local_slot_to_unix_secs(
-    year: i32,
-    mon: i32,
-    mday: i32,
-    hour: u8,
-    minute: u8,
-) -> Option<i64> {
+fn local_slot_to_unix_secs(year: i32, mon: i32, mday: i32, hour: u8, minute: u8) -> Option<i64> {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     tm.tm_year = year;
     tm.tm_mon = mon;
@@ -289,7 +277,9 @@ fn candidate_slot_epochs_ms(now_secs: i64, times: &[LocalClockTime]) -> Vec<i64>
 }
 
 fn normalize_last_checked(now_ms: i64, last_checked_ms: i64) -> i64 {
-    if last_checked_ms <= 0 || last_checked_ms > now_ms.saturating_add(CLOCK_BACKWARD_RESET_THRESHOLD_MS) {
+    if last_checked_ms <= 0
+        || last_checked_ms > now_ms.saturating_add(CLOCK_BACKWARD_RESET_THRESHOLD_MS)
+    {
         now_ms.saturating_sub(86_400_000)
     } else {
         last_checked_ms
@@ -357,14 +347,22 @@ pub fn detect_local_timezone_label() -> String {
 
 pub fn read_schedule_config(conn: &Connection) -> Result<UpdateScheduleConfig, AppError> {
     let policy = match get_setting(conn, "update_policy")? {
-        Some(raw) => normalize_update_policy(&raw).unwrap_or_else(|_| DEFAULT_UPDATE_POLICY.to_string()),
+        Some(raw) => {
+            normalize_update_policy(&raw).unwrap_or_else(|_| DEFAULT_UPDATE_POLICY.to_string())
+        }
         None => DEFAULT_UPDATE_POLICY.to_string(),
     };
     let check_times = match get_setting(conn, "update_check_times")? {
         Some(raw) => parse_check_times_input(&raw).unwrap_or_else(|_| {
-            DEFAULT_CHECK_TIMES.iter().map(|s| (*s).to_string()).collect()
+            DEFAULT_CHECK_TIMES
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect()
         }),
-        None => DEFAULT_CHECK_TIMES.iter().map(|s| (*s).to_string()).collect(),
+        None => DEFAULT_CHECK_TIMES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
     };
     Ok(UpdateScheduleConfig {
         policy,
@@ -387,8 +385,9 @@ pub fn save_schedule_config(
 ) -> Result<UpdateScheduleConfig, AppError> {
     let norm_policy = normalize_update_policy(policy)?;
     let norm_times = normalize_check_times_list(check_times)?;
-    let times_json = serde_json::to_string(&norm_times)
-        .map_err(|e| AppError::Internal(format!("Không tuần tự hóa được update_check_times: {e}")))?;
+    let times_json = serde_json::to_string(&norm_times).map_err(|e| {
+        AppError::Internal(format!("Không tuần tự hóa được update_check_times: {e}"))
+    })?;
     let upsert = |k: &str, v: &str, vt: &str| -> Result<(), AppError> {
         conn.execute(
             "INSERT INTO settings(key, value, value_type, updated_at) VALUES(?1, ?2, ?3, ?4) \

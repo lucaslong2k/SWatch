@@ -120,11 +120,13 @@ pub async fn discover_ws_onvif(timeout: Duration) -> Vec<WsDiscoveredDevice> {
                             && let Ok(parsed_ip) = host.parse::<IpAddr>()
                             && is_probe_ip_safe(parsed_ip)
                         {
-                            found.entry(parsed_ip.to_string()).or_insert(WsDiscoveredDevice {
-                                ip: parsed_ip.to_string(),
-                                xaddr,
-                                scopes: scopes.clone(),
-                            });
+                            found
+                                .entry(parsed_ip.to_string())
+                                .or_insert(WsDiscoveredDevice {
+                                    ip: parsed_ip.to_string(),
+                                    xaddr,
+                                    scopes: scopes.clone(),
+                                });
                             break;
                         }
                     }

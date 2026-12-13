@@ -52,7 +52,11 @@ impl SystemAccount {
         !self.sandboxed && command_ok("id", &[SERVICE_USER])
     }
 
-    pub fn ensure(&self, data_dir: &Path, undo: &mut UndoStack) -> Result<AccountOutcome, CliError> {
+    pub fn ensure(
+        &self,
+        data_dir: &Path,
+        undo: &mut UndoStack,
+    ) -> Result<AccountOutcome, CliError> {
         let mut outcome = AccountOutcome::default();
         if !self.group_exists() {
             if !self.sandboxed {
@@ -92,7 +96,10 @@ impl SystemAccount {
                     "Tạo tài khoản hệ thống swatch",
                 )?;
                 undo.push("xóa tài khoản swatch", || {
-                    as_io_result(command_ok("userdel", &[SERVICE_USER]), "Xóa tài khoản swatch")
+                    as_io_result(
+                        command_ok("userdel", &[SERVICE_USER]),
+                        "Xóa tài khoản swatch",
+                    )
                 });
             }
             outcome.user_created = true;
@@ -114,7 +121,9 @@ impl SystemAccount {
 
     pub fn remove(&self, remove_user: bool, remove_group: bool) -> Vec<String> {
         let mut removed = Vec::new();
-        if remove_user && (self.sandboxed || (self.user_exists() && command_ok("userdel", &[SERVICE_USER]))) {
+        if remove_user
+            && (self.sandboxed || (self.user_exists() && command_ok("userdel", &[SERVICE_USER])))
+        {
             removed.push(format!("user:{SERVICE_USER}"));
         }
         if remove_group

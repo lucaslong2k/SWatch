@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use portable_atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use portable_atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use retina::client::SessionGroup;
 use rusqlite::params;
 use serde_json::json;
@@ -33,18 +33,10 @@ use super::ffmpeg_fallback_ingest::FfmpegFallbackIngestSource;
 pub use super::live_viewer_guard::LiveViewerGuard;
 use super::media_packet::{MediaPacket, PacketTrack, StreamCodecInfo};
 use super::prerecord_ring_buffer::PreRecordRingBuffer;
-use super::sub_stream_coord::{SUB_UNAVAILABLE_COOLDOWN_MS, SubRtspActiveGuard};
 pub use super::sub_stream_coord::SubStreamCoord;
+use super::sub_stream_coord::{SUB_UNAVAILABLE_COOLDOWN_MS, SubRtspActiveGuard};
 
-type PendingStatsTuple = (
-    String,
-    Option<String>,
-    Option<String>,
-    u32,
-    u32,
-    u32,
-    u64,
-);
+type PendingStatsTuple = (String, Option<String>, Option<String>, u32, u32, u32, u64);
 
 enum ActiveIngestSource {
     Retina(Box<RetinaIngestSource>),
@@ -84,6 +76,19 @@ impl ActiveIngestSource {
         match self {
             Self::Retina(r) => r.disconnect().await,
             Self::FfmpegFallback(f) => f.disconnect().await,
+        }
+    }
+}
+
+struct EventsOnlyCounterGuard {
+    active: bool,
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for EventsOnlyCounterGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.counter.fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
@@ -171,6 +176,10 @@ impl MediaHub {
         let flush_notify_c = flush_notify.clone();
 
         let task_handle = tokio::spawn(async move {
+            let _events_only_guard = EventsOnlyCounterGuard {
+                active: is_events_only_storage,
+                counter: events_only_counter,
+            };
             run_ingest_loop(
                 cfg,
                 pool,
@@ -193,9 +202,6 @@ impl MediaHub {
                 stop_rx,
             )
             .await;
-            if is_events_only_storage {
-                events_only_counter.fetch_sub(1, Ordering::Relaxed);
-            }
         });
 
         Self {
@@ -338,7 +344,8 @@ impl MediaHub {
 
     pub fn acquire_viewer(&self) -> LiveViewerGuard {
         self.live_viewers.fetch_add(1, Ordering::Relaxed);
-        self.last_viewer_at_ms.store(unix_now_ms(), Ordering::Relaxed);
+        self.last_viewer_at_ms
+            .store(unix_now_ms(), Ordering::Relaxed);
         LiveViewerGuard::new(self.live_viewers.clone(), self.last_viewer_at_ms.clone())
     }
 
@@ -605,7 +612,9 @@ async fn run_ingest_loop(
                 if cfg.enable_storage {
                     cfg.sub_coord.primary_online.store(true, Ordering::Relaxed);
                 } else {
-                    cfg.sub_coord.sub_unavailable_until_ms.store(0, Ordering::Relaxed);
+                    cfg.sub_coord
+                        .sub_unavailable_until_ms
+                        .store(0, Ordering::Relaxed);
                 }
                 let mut cached_codec_arc = Arc::new(codec_info.clone());
                 if let Ok(mut g) = latest_codec.lock() {
@@ -644,7 +653,7 @@ async fn run_ingest_loop(
                 let mut audio_samples_window = 0u64;
                 let mut audio_loss_window = 0u64;
                 let mut window_bytes = 0u64;
-                let mut cached_free_ram_pct = HardwareProfile::cached().ram_free_pct;
+                let mut cached_free_ram_pct = HardwareProfile::cached_ram_free_pct();
                 let mut pkt_counter = 0u64;
                 let mut last_safety_paused = is_paused;
                 let mut last_sent_trigger_until_ms = 0i64;
@@ -653,7 +662,8 @@ async fn run_ingest_loop(
                 loop {
                     if !cfg.enable_storage
                         && live_viewers.load(Ordering::Relaxed) == 0
-                        && unix_now_ms() - last_viewer_at_ms.load(Ordering::Relaxed) > SUB_IDLE_REAP_MS
+                        && unix_now_ms() - last_viewer_at_ms.load(Ordering::Relaxed)
+                            > SUB_IDLE_REAP_MS
                     {
                         source.disconnect().await;
                         if let Some(mut worker) = io_worker.take() {
@@ -662,6 +672,15 @@ async fn run_ingest_loop(
                         return;
                     }
                     tokio::select! {
+                        _ = async {
+                            if cfg.enable_storage {
+                                std::future::pending::<()>().await;
+                            } else {
+                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            }
+                        } => {
+                            continue;
+                        }
                         _ = stop_rx.changed() => {
                             if cfg.enable_storage {
                                 cfg.sub_coord.primary_online.store(false, Ordering::Relaxed);
@@ -784,7 +803,7 @@ async fn run_ingest_loop(
                                     window_bytes += len;
                                     pkt_counter += 1;
                                     if pkt_counter.is_multiple_of(120) {
-                                        cached_free_ram_pct = HardwareProfile::cached().ram_free_pct;
+                                        cached_free_ram_pct = HardwareProfile::cached_ram_free_pct();
                                     }
                                     if let Some(ref c) = pkt.codec_info
                                         && !Arc::ptr_eq(c, &cached_codec_arc)
@@ -1039,9 +1058,10 @@ async fn run_ingest_loop(
                         break;
                     }
                     if attempt >= 1 && cfg.sub_coord.primary_online.load(Ordering::Relaxed) {
-                        cfg.sub_coord
-                            .sub_unavailable_until_ms
-                            .store(unix_now_ms() + SUB_UNAVAILABLE_COOLDOWN_MS, Ordering::Relaxed);
+                        cfg.sub_coord.sub_unavailable_until_ms.store(
+                            unix_now_ms() + SUB_UNAVAILABLE_COOLDOWN_MS,
+                            Ordering::Relaxed,
+                        );
                         tracing::warn!(
                             "Camera #{}: luồng phụ sub từ chối kết nối khi luồng chính đang hoạt động (camera đơn phiên) — chuyển tạm LiveView sang dùng chung luồng chính trong 10 phút",
                             cfg.camera_id
@@ -1180,5 +1200,85 @@ fn update_status(
                 bitrate_bps,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use bytes::Bytes;
+
+    use super::{MediaHub, reconnect_backoff_duration};
+    use crate::modules::ingest::media_packet::{
+        MediaPacket, PacketTrack, StreamCodecInfo, VideoCodecType,
+    };
+
+    #[tokio::test]
+    async fn media_hub_fans_out_one_source_to_many_concurrent_viewers() {
+        let codec = StreamCodecInfo {
+            video_codec: VideoCodecType::H264,
+            width: 1280,
+            height: 720,
+            fps: 25,
+            video_sample_entry: Vec::new(),
+            pixel_aspect_ratio: None,
+            param_fingerprint: b"m2-fanout-h264".to_vec(),
+            audio_codec: None,
+            audio_sample_rate: 0,
+            audio_channels: 0,
+            audio_sample_entry: None,
+        };
+        let (hub, tx) = MediaHub::start_synthetic(101, codec.clone(), Vec::new());
+
+        let mut rxs = Vec::new();
+        let mut guards = Vec::new();
+        for _ in 0..4 {
+            rxs.push(hub.subscribe());
+            guards.push(hub.acquire_viewer());
+        }
+        assert_eq!(hub.viewer_count(), 4);
+
+        let codec_arc = Arc::new(codec);
+        for seq in 0..5i64 {
+            let pkt = Arc::new(MediaPacket {
+                track: PacketTrack::Video,
+                data: Bytes::from_static(&[0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21]),
+                pts_90k: seq * 3_600,
+                dts_90k: seq * 3_600,
+                duration_90k: 3_600,
+                wall_clock_ms: 1_797_000_000_000 + seq * 40,
+                is_keyframe: seq == 0,
+                codec_info: Some(codec_arc.clone()),
+                session_epoch: 1,
+                rtp_loss: 0,
+            });
+            assert_eq!(tx.send(pkt).unwrap(), 4);
+        }
+
+        for rx in &mut rxs {
+            for seq in 0..5i64 {
+                let got = rx.recv().await.unwrap();
+                assert_eq!(got.pts_90k, seq * 3_600);
+            }
+        }
+
+        guards.pop();
+        assert_eq!(hub.viewer_count(), 3);
+        drop(guards);
+        assert_eq!(hub.viewer_count(), 0);
+
+        hub.stop_with_timeout(Duration::from_secs(1)).await;
+    }
+
+    #[test]
+    fn reconnect_backoff_grows_bounded_with_jitter() {
+        let d0 = reconnect_backoff_duration(0, 1);
+        let d2 = reconnect_backoff_duration(2, 1);
+        let d20 = reconnect_backoff_duration(20, 1);
+        assert!(d0 >= Duration::from_secs(1) && d0 <= Duration::from_millis(1500));
+        assert!(d2 >= Duration::from_secs(4) && d2 <= Duration::from_millis(4500));
+        assert!(d20 >= Duration::from_secs(30) && d20 <= Duration::from_millis(30_500));
     }
 }

@@ -36,6 +36,8 @@ pub struct LumaGridTracker {
     bg: [f32; GRID_CELLS],
     initialized: bool,
     last_event_ms: i64,
+    consecutive_failures: u32,
+    skip_until_ms: i64,
 }
 
 impl Default for LumaGridTracker {
@@ -50,7 +52,27 @@ impl LumaGridTracker {
             bg: [0.0; GRID_CELLS],
             initialized: false,
             last_event_ms: 0,
+            consecutive_failures: 0,
+            skip_until_ms: 0,
         }
+    }
+
+    pub fn should_skip_at(&self, now_ms: i64) -> bool {
+        self.skip_until_ms > 0 && now_ms < self.skip_until_ms
+    }
+
+    pub fn record_failure(&mut self, now_ms: i64) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        if self.consecutive_failures >= 2 {
+            let exp = (self.consecutive_failures - 2).min(4);
+            let backoff_ms = (2_000i64 << exp).min(30_000);
+            self.skip_until_ms = now_ms.saturating_add(backoff_ms);
+        }
+    }
+
+    pub fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.skip_until_ms = 0;
     }
 
     pub fn evaluate_frame(
@@ -259,38 +281,62 @@ where
         .unwrap_or_default();
 
     let active_ids: Vec<i64> = cameras.iter().map(|(id, _, _)| *id).collect();
-    {
+    let now_ms = unix_now_ms();
+    let offline_cam_ids: HashSet<i64> = {
+        let hubs = state.media_hubs.lock().await;
+        hubs.iter()
+            .filter_map(|(&id, hub)| {
+                matches!(hub.stats().status.as_str(), "error" | "offline").then_some(id)
+            })
+            .collect()
+    };
+    let skipped_backoff_ids: HashSet<i64> = {
         let mut map = trackers.lock().await;
         prune_stale_trackers(&mut map, &active_ids);
-    }
+        map.iter()
+            .filter_map(|(&id, tr)| tr.should_skip_at(now_ms).then_some(id))
+            .collect()
+    };
 
-    if cameras.is_empty() {
+    let eligible_cameras: Vec<(i64, String, i64)> = cameras
+        .into_iter()
+        .filter(|(id, _, _)| !offline_cam_ids.contains(id) && !skipped_backoff_ids.contains(id))
+        .collect();
+
+    if eligible_cameras.is_empty() {
         return 0;
     }
 
     let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
-    let tasks = cameras.into_iter().map(|(cam_id, rec_mode, post_secs)| {
-        let sem = semaphore.clone();
-        let st = state.clone();
-        let trackers_ref = trackers.clone();
-        let fetcher = fetch_snapshot.clone();
-        async move {
-            let Ok(_permit) = sem.acquire_owned().await else {
-                return false;
-            };
-            let fut = process_single_camera(
-                &st,
-                &trackers_ref,
-                cam_id,
-                &rec_mode,
-                post_secs,
-                fetcher,
-            );
-            tokio::time::timeout(per_camera_timeout, fut)
-                .await
-                .unwrap_or(false)
-        }
-    });
+    let tasks = eligible_cameras
+        .into_iter()
+        .map(|(cam_id, rec_mode, post_secs)| {
+            let sem = semaphore.clone();
+            let st = state.clone();
+            let trackers_ref = trackers.clone();
+            let fetcher = fetch_snapshot.clone();
+            async move {
+                let Ok(_permit) = sem.acquire_owned().await else {
+                    return false;
+                };
+                let fut = process_single_camera(
+                    &st,
+                    &trackers_ref,
+                    cam_id,
+                    &rec_mode,
+                    post_secs,
+                    fetcher,
+                );
+                let ok = tokio::time::timeout(per_camera_timeout, fut)
+                    .await
+                    .unwrap_or(false);
+                if !ok {
+                    let mut map = trackers_ref.lock().await;
+                    map.entry(cam_id).or_default().record_failure(unix_now_ms());
+                }
+                ok
+            }
+        });
 
     join_all(tasks).await.into_iter().filter(|ok| *ok).count()
 }
@@ -326,9 +372,10 @@ where
     })
     .await;
 
-    let Ok(Ok((updated_tracker, match_res))) = eval_res else {
+    let Ok(Ok((mut updated_tracker, match_res))) = eval_res else {
         return false;
     };
+    updated_tracker.record_success();
 
     {
         let mut map = trackers.lock().await;
@@ -337,13 +384,7 @@ where
 
     if let Some((zone_id, confidence)) = match_res {
         record_luma_motion_event(
-            state,
-            cam_id,
-            rec_mode,
-            post_secs,
-            zone_id,
-            confidence,
-            now_ms,
+            state, cam_id, rec_mode, post_secs, zone_id, confidence, now_ms,
         )
         .await;
         let eco = state.eco_power_save.load(Ordering::Relaxed);

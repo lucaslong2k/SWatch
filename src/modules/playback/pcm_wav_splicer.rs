@@ -16,9 +16,7 @@ use crate::utils::api_response::AppError;
 use crate::utils::g711_decoder::{decode_alaw_to_pcm16_le, decode_ulaw_to_pcm16_le};
 use crate::utils::g711_to_flac::G711Kind;
 
-use super::fragment_stream_splicer::{
-    PlaybackAudioPolicy, build_splice_plan_with_policy,
-};
+use super::fragment_stream_splicer::{PlaybackAudioPolicy, build_splice_plan_with_policy};
 use super::spliced_chunk_streamer::BoxedByteStream;
 use super::virtual_mp4_splicer::{ByteRangeError, parse_single_byte_range};
 
@@ -49,7 +47,11 @@ struct WavStreamState {
 }
 
 /// Builds a 44-byte RIFF/WAVE 16-bit PCM header with exact `data_bytes` length.
-pub fn build_pcm16_wav_header(sample_rate: u32, channels: u16, data_bytes: u64) -> [u8; WAV_HEADER_BYTES] {
+pub fn build_pcm16_wav_header(
+    sample_rate: u32,
+    channels: u16,
+    data_bytes: u64,
+) -> [u8; WAV_HEADER_BYTES] {
     let mut hdr = [0u8; WAV_HEADER_BYTES];
     let clamped_data = data_bytes.min(u64::from(u32::MAX - 36)) as u32;
     let riff_size = clamped_data.saturating_add(36);
@@ -156,13 +158,8 @@ pub async fn build_pcm_wav_audio_response(
         total_pcm_bytes,
     ));
 
-    let body_stream = stream_wav_range(
-        header_bytes,
-        plan.slices,
-        g711_kind,
-        range_start,
-        range_end,
-    );
+    let body_stream =
+        stream_wav_range(header_bytes, plan.slices, g711_kind, range_start, range_end);
 
     let mut builder = Response::builder()
         .status(status)
@@ -273,10 +270,7 @@ fn stream_wav_range(
                 if rem_g711 == 0 || rem_pcm == 0 {
                     continue;
                 }
-                let need_open = state
-                    .active_file
-                    .as_ref()
-                    .is_none_or(|(p, _)| *p != path);
+                let need_open = state.active_file.as_ref().is_none_or(|(p, _)| *p != path);
                 if need_open {
                     match tokio::fs::File::open(&path).await {
                         Ok(f) => state.active_file = Some((path.clone(), f)),

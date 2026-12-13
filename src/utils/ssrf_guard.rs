@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use ipnet::IpNet;
@@ -14,9 +14,7 @@ const DNS_RESOLVE_TIMEOUT: Duration = Duration::from_millis(3_000);
 /// Rejects public IPs, CGNAT (`100.64.0.0/10`), loopback, link-local/metadata, multicast, and reserved ranges.
 pub fn is_rfc1918_private_ipv4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
-    o[0] == 10
-        || (o[0] == 172 && (16..=31).contains(&o[1]))
-        || (o[0] == 192 && o[1] == 168)
+    o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168)
 }
 
 /// Returns `true` for RFC 6598 CGNAT / Tailscale IPv4 addresses (`100.64.0.0/10`).
@@ -121,7 +119,10 @@ pub fn is_valid_rfc1123_hostname(raw: &str) -> bool {
 
 /// Formats a host/IP for safe URL authority interpolation, wrapping IPv6 literals in `[...]`.
 pub fn format_url_host(raw_host: &str) -> String {
-    let clean = raw_host.trim().trim_start_matches('[').trim_end_matches(']');
+    let clean = raw_host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
     if clean.parse::<Ipv6Addr>().is_ok() {
         format!("[{clean}]")
     } else {
@@ -131,7 +132,10 @@ pub fn format_url_host(raw_host: &str) -> String {
 
 /// Validates a host/IP string before probing a camera or building a probe URL.
 pub fn validate_probe_host(raw_host: &str) -> Result<String, AppError> {
-    let clean = raw_host.trim().trim_start_matches('[').trim_end_matches(']');
+    let clean = raw_host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
     if clean.is_empty() {
         return Err(AppError::BadRequest(
             "Tên máy chủ camera không hợp lệ".into(),
@@ -233,7 +237,7 @@ fn expand_ipv4_range(left_raw: &str, right_raw: &str) -> Result<Vec<Ipv4Addr>, A
     let right = right_raw.trim();
     if right.is_empty() || right.contains('-') {
         return Err(AppError::BadRequest(
-            "Định dạng dải IP không hợp lệ (VD: 10.12.25.1-50 hoặc 192.168.1.10-192.168.1.50)"
+            "Định dạng dải IP không hợp lệ (VD: 10.20.30.1-50 hoặc 192.168.1.10-192.168.1.50)"
                 .into(),
         ));
     }
@@ -299,10 +303,8 @@ fn expand_single_scan_spec(token: &str) -> Result<Vec<ScanTargetSpec>, AppError>
                         "Dải quét tối đa là /22 (1024 địa chỉ)".into(),
                     ));
                 }
-                let mut hosts: Vec<Ipv4Addr> = v4net
-                    .hosts()
-                    .filter(|ip| is_probe_ipv4_safe(*ip))
-                    .collect();
+                let mut hosts: Vec<Ipv4Addr> =
+                    v4net.hosts().filter(|ip| is_probe_ipv4_safe(*ip)).collect();
                 if hosts.is_empty() && is_probe_ipv4_safe(v4net.addr()) {
                     hosts.push(v4net.addr());
                 }
@@ -388,7 +390,7 @@ pub fn parse_scan_target_specs(raw: &str) -> Result<Vec<ScanTargetSpec>, AppErro
 }
 
 /// Validates a pure-IPv4 scan target accepting single IPv4, IPv4 CIDR (`/22..=/32`),
-/// short IPv4 ranges (`10.12.25.1-50`), full IPv4 ranges (`192.168.1.10-192.168.1.50`),
+/// short IPv4 ranges (`10.20.30.1-50`), full IPv4 ranges (`192.168.1.10-192.168.1.50`),
 /// and comma-separated lists (bounded to max 1024 unique SSRF-safe IPs).
 pub fn validate_scan_target(raw: &str) -> Result<Vec<Ipv4Addr>, AppError> {
     parse_scan_target_specs(raw)?
@@ -462,8 +464,7 @@ fn looks_like_obfuscated_numeric_ip_only(clean: &str) -> bool {
     let parts: Vec<&str> = lower.split('.').collect();
     if (2..=4).contains(&parts.len())
         && parts.iter().all(|p| {
-            !p.is_empty()
-                && (p.starts_with("0x") || p.chars().all(|c| c.is_ascii_digit()))
+            !p.is_empty() && (p.starts_with("0x") || p.chars().all(|c| c.is_ascii_digit()))
         })
     {
         if parts.len() != 4 {
@@ -531,4 +532,123 @@ pub fn validate_outbound_service_url_schemes(
         }
     }
     Ok(url)
+}
+
+/// Validates an outbound service URL and resolves hostnames via DNS (failing closed on DNS
+/// errors/timeouts), returning the validated URL together with SSRF-safe pinned `SocketAddr`s.
+pub async fn resolve_and_validate_outbound_addrs(
+    raw_url: &str,
+    allowed_schemes: &[&str],
+) -> Result<(Url, Vec<SocketAddr>), AppError> {
+    let url = validate_outbound_service_url_schemes(raw_url, allowed_schemes)?;
+    let raw_host = url
+        .host_str()
+        .ok_or_else(|| AppError::BadRequest("URL dịch vụ thiếu địa chỉ máy chủ".into()))?;
+    let clean = raw_host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let port = url.port_or_known_default().unwrap_or(80);
+    if let Ok(ip) = clean.parse::<IpAddr>() {
+        return Ok((url, vec![SocketAddr::new(ip, port)]));
+    }
+
+    let addrs = tokio::time::timeout(DNS_RESOLVE_TIMEOUT, tokio::net::lookup_host((clean, port)))
+        .await
+        .map_err(|_| {
+            AppError::BadGateway(format!(
+                "Hết thời gian phân giải DNS cho máy chủ dịch vụ '{clean}'"
+            ))
+        })?
+        .map_err(|_| {
+            AppError::BadGateway(format!(
+                "Không phân giải được tên máy dịch vụ '{clean}' qua DNS"
+            ))
+        })?;
+
+    let mut pinned = Vec::new();
+    for sock in addrs {
+        let ip = sock.ip();
+        let allowed = match ip {
+            IpAddr::V4(v4) => is_outbound_ipv4_safe(v4),
+            IpAddr::V6(v6) => is_outbound_ipv6_safe(v6),
+        };
+        if !allowed {
+            return Err(AppError::Forbidden(format!(
+                "Tên máy '{clean}' phân giải về địa chỉ '{ip}' bị chặn bởi bộ lọc bảo vệ SSRF"
+            )));
+        }
+        let target = SocketAddr::new(ip, port);
+        if !pinned.contains(&target) {
+            pinned.push(target);
+        }
+    }
+    if pinned.is_empty() {
+        return Err(AppError::BadGateway(format!(
+            "Không phân giải được địa chỉ IP hợp lệ cho máy chủ '{clean}'"
+        )));
+    }
+    Ok((url, pinned))
+}
+
+/// Validates an outbound service URL and resolves hostnames via DNS to block DNS-rebinding
+/// into cloud metadata (`169.254.0.0/16`), `0.0.0.0/8`, link-local (`fe80::/10`), or multicast.
+pub async fn resolve_and_validate_outbound_url(
+    raw_url: &str,
+    allowed_schemes: &[&str],
+) -> Result<Url, AppError> {
+    resolve_and_validate_outbound_addrs(raw_url, allowed_schemes)
+        .await
+        .map(|(url, _)| url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_zone_id_and_obfuscated_loopback_and_allows_cgnat() {
+        assert!(validate_probe_host("10.20.30.1").is_ok());
+        assert!(validate_probe_host("100.64.1.2").is_ok());
+        assert!(validate_probe_host("fd7a:115c:a1e0::1").is_ok());
+        assert!(validate_probe_host("fe80::1%eth0").is_err());
+        assert!(validate_probe_host("0x7f000001").is_err());
+        assert!(validate_probe_host("2130706433").is_err());
+        assert!(validate_probe_host("127.0.0.1").is_err());
+        assert!(validate_probe_host("169.254.169.254").is_err());
+        assert!(validate_probe_url("HTTP://192.168.1.10/onvif").is_ok());
+        assert!(validate_probe_url("file:///etc/passwd").is_err());
+
+        assert!(validate_outbound_service_url("http://127.0.0.1:8000/v1/vision").is_ok());
+        assert!(validate_outbound_service_url("http://169.254.169.254/latest/meta-data/").is_err());
+        assert!(validate_outbound_service_url("http://[::ffff:169.254.169.254]/").is_err());
+        assert!(validate_outbound_service_url("http://[fe80::1]/").is_err());
+        assert!(validate_outbound_service_url("http://0.0.0.0/").is_err());
+    }
+
+    #[tokio::test]
+    async fn resolve_outbound_fails_closed_on_dns_error_and_pins_literal_ip() {
+        assert!(
+            resolve_and_validate_outbound_addrs(
+                "http://nonexistent.invalid/webhook",
+                &["http", "https"]
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            resolve_and_validate_outbound_addrs(
+                "http://169.254.169.254/latest/meta-data/",
+                &["http", "https"]
+            )
+            .await
+            .is_err()
+        );
+        let (url, addrs) =
+            resolve_and_validate_outbound_addrs("http://127.0.0.1:8000/v1/vision", &["http"])
+                .await
+                .unwrap();
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert_eq!(addrs, vec![SocketAddr::from(([127, 0, 0, 1], 8000))]);
+    }
 }

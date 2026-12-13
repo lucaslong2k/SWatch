@@ -23,7 +23,10 @@ impl InstallPlan {
         paths: &ManifestPaths,
     ) -> Self {
         let mut lines = vec![
-            format!("Giữ khóa vòng đời và ghi nhật ký cài đặt vào {}", display(&paths.log_dir)),
+            format!(
+                "Giữ khóa vòng đời và ghi nhật ký cài đặt vào {}",
+                display(&paths.log_dir)
+            ),
             format!("Chọn cổng web: {port}"),
         ];
         if !options.skip_deps {
@@ -71,7 +74,9 @@ impl InstallPlan {
     }
 
     pub fn render_text(&self) -> String {
-        let mut out = String::from("[dry-run] Kế hoạch cài đặt SWatch — không có thay đổi nào được ghi vào hệ thống:\n");
+        let mut out = String::from(
+            "[dry-run] Kế hoạch cài đặt SWatch — không có thay đổi nào được ghi vào hệ thống:\n",
+        );
         for (idx, line) in self.lines.iter().enumerate() {
             out.push_str(&format!("  {}. {line}\n", idx + 1));
         }

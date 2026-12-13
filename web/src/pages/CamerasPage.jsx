@@ -28,14 +28,18 @@ import {
   t,
 } from '../state/appStore.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
-import { CameraOnboardingWizard } from '../components/CameraOnboardingWizard.jsx';
-import { CameraEditModal } from '../components/CameraEditModal.jsx';
-import { ScheduleGridEditor } from '../components/ScheduleGridEditor.jsx';
-import { ZonePolygonEditor } from '../components/ZonePolygonEditor.jsx';
+import { LazyView } from '../components/LazyView.jsx';
 import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
+
+const loadCameraOnboardingWizard = () => import('../components/CameraOnboardingWizard.jsx');
+const loadCameraEditModal = () => import('../components/CameraEditModal.jsx');
+const loadScheduleGridEditor = () => import('../components/ScheduleGridEditor.jsx');
+const loadZonePolygonEditor = () => import('../components/ZonePolygonEditor.jsx');
 
 export function CamerasPage() {
   const [volumes, setVolumes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showWizard, setShowWizard] = useState(false);
   const [editCam, setEditCam] = useState(null);
   const [scheduleCam, setScheduleCam] = useState(null);
@@ -48,6 +52,8 @@ export function CamerasPage() {
   const cameras = camerasList.value;
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [cams, vols] = await Promise.all([
         apiRequest('/api/v1/cameras'),
@@ -56,7 +62,10 @@ export function CamerasPage() {
       camerasList.value = cams || [];
       setVolumes(vols || []);
     } catch (err) {
+      setLoadError(err.message);
       pushToast(err.message, 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -163,7 +172,25 @@ export function CamerasPage() {
         )}
       </div>
 
-      {cameras.length === 0 ? (
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t.value('retryBtn')}
+          </button>
+        </div>
+      )}
+
+      {loading && cameras.length === 0 ? (
+        <div class="p-8 text-center text-sm text-slate-500">{t.value('loadingLabel')}</div>
+      ) : cameras.length === 0 ? (
         <div class="p-8 sm:p-10 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a15] text-center space-y-3">
           <div class="w-11 h-11 mx-auto rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <Video class="w-5 h-5" />
@@ -371,38 +398,61 @@ export function CamerasPage() {
       )}
 
       {showWizard && (
-        <CameraOnboardingWizard
-          volumes={volumes}
-          onClose={() => setShowWizard(false)}
-          onCreated={() => {
-            setShowWizard(false);
-            loadData();
+        <LazyView
+          loader={loadCameraOnboardingWizard}
+          exportName="CameraOnboardingWizard"
+          fallback={null}
+          componentProps={{
+            volumes,
+            onClose: () => setShowWizard(false),
+            onCreated: () => {
+              setShowWizard(false);
+              loadData();
+            },
           }}
         />
       )}
 
       {editCam && (
-        <CameraEditModal
-          camera={editCam}
-          volumes={volumes}
-          onClose={() => setEditCam(null)}
-          onSaved={() => {
-            setEditCam(null);
-            loadData();
+        <LazyView
+          loader={loadCameraEditModal}
+          exportName="CameraEditModal"
+          fallback={null}
+          componentProps={{
+            camera: editCam,
+            volumes,
+            onClose: () => setEditCam(null),
+            onSaved: () => {
+              setEditCam(null);
+              loadData();
+            },
           }}
         />
       )}
 
       {scheduleCam && (
-        <ScheduleGridEditor
-          camera={scheduleCam}
-          onSave={handleSaveSchedule}
-          onClose={() => setScheduleCam(null)}
+        <LazyView
+          loader={loadScheduleGridEditor}
+          exportName="ScheduleGridEditor"
+          fallback={null}
+          componentProps={{
+            camera: scheduleCam,
+            onSave: handleSaveSchedule,
+            onClose: () => setScheduleCam(null),
+          }}
         />
       )}
 
       {zonesCam && (
-        <ZonePolygonEditor camera={zonesCam} onClose={() => setZonesCam(null)} />
+        <LazyView
+          loader={loadZonePolygonEditor}
+          exportName="ZonePolygonEditor"
+          fallback={null}
+          componentProps={{
+            camera: zonesCam,
+            onClose: () => setZonesCam(null),
+          }}
+        />
       )}
 
       <ConfirmActionModal

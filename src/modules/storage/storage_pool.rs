@@ -73,6 +73,18 @@ fn finalize_disk_stats(total_bytes: u64, free_bytes: u64) -> DiskSpaceStats {
     }
 }
 
+pub fn probe_mount_dev_id(mount_path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(mount_path).ok().map(|m| m.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        mount_path.exists().then_some(0)
+    }
+}
+
 pub fn check_volume_health(
     mount_path: &Path,
     expected_volume_uuid: &str,
@@ -121,5 +133,35 @@ pub fn check_volume_health(
             },
             safety_floor_reached: false,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::{check_volume_health, probe_mount_dev_id};
+    use crate::config::app_config::write_volume_meta;
+
+    #[test]
+    fn volume_health_detects_missing_mount_and_valid_meta() {
+        let dir = TempDir::new().unwrap();
+        assert!(probe_mount_dev_id(dir.path()).is_some());
+        assert!(probe_mount_dev_id(&dir.path().join("nonexistent")).is_none());
+
+        let missing =
+            check_volume_health(&dir.path().join("nonexistent"), "vol-1", "db-1", 10.0, 0).unwrap();
+        assert!(!missing.mount_accessible);
+        assert!(!missing.meta_valid);
+
+        write_volume_meta(dir.path(), "vol-1", "db-1", 1).unwrap();
+
+        let healthy = check_volume_health(dir.path(), "vol-1", "db-1", 0.0, 0).unwrap();
+        assert!(healthy.mount_accessible);
+        assert!(healthy.meta_valid);
+        assert!(!healthy.safety_floor_reached);
+
+        let floor_hit = check_volume_health(dir.path(), "vol-1", "db-1", 100.0, 0).unwrap();
+        assert!(floor_hit.safety_floor_reached);
     }
 }

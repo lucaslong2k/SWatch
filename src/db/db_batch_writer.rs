@@ -147,7 +147,9 @@ impl DbBatchWriter {
         if self.tx.send(WriteCommand::Ping(tx)).is_err() {
             return false;
         }
-        tokio::time::timeout(timeout, rx).await.is_ok_and(|r| r.is_ok())
+        tokio::time::timeout(timeout, rx)
+            .await
+            .is_ok_and(|r| r.is_ok())
     }
 
     pub async fn shutdown(&self) {
@@ -164,7 +166,7 @@ fn flush_batch(conn: &Connection, batch: &mut Vec<BatchFn>, pending_batches: &At
     }
     let ops = std::mem::take(batch);
     let count = ops.len();
-    pending_batches.fetch_sub(count.min(pending_batches.load(Ordering::Relaxed)), Ordering::Relaxed);
+    pending_batches.fetch_sub(count, Ordering::Relaxed);
     if let Err(err) = conn.execute_batch("BEGIN IMMEDIATE;") {
         tracing::error!("DbBatchWriter BEGIN IMMEDIATE failed: {err}");
         return;
@@ -212,7 +214,8 @@ fn run_writer_loop(
         match rx.recv_timeout(wait) {
             Ok(WriteCommand::Batched(op)) => {
                 pending.push(op);
-                if pending.len() >= BATCH_MAX_ITEMS || last_flush.elapsed() >= BATCH_FLUSH_INTERVAL {
+                if pending.len() >= BATCH_MAX_ITEMS || last_flush.elapsed() >= BATCH_FLUSH_INTERVAL
+                {
                     flush_batch(&conn, &mut pending, &pending_batches);
                     last_flush = Instant::now();
                 }
@@ -244,5 +247,44 @@ fn run_writer_loop(
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+    use tempfile::TempDir;
+
+    use super::DbBatchWriter;
+    use crate::db::sqlite_pool::SqlitePool;
+
+    #[tokio::test]
+    async fn db_batch_writer_batches_and_flushes_cleanly() {
+        let dir = TempDir::new().unwrap();
+        let pool = SqlitePool::open_with_ram_mb(dir.path(), 956).unwrap();
+        let writer = DbBatchWriter::start(pool.open_writer_conn().unwrap());
+
+        for i in 0..10i64 {
+            writer.enqueue_batch(move |conn| {
+                conn.execute(
+                    "INSERT INTO settings(key, value, value_type, updated_at) VALUES(?1, ?2, 'string', ?3)",
+                    params![format!("k_{i}"), format!("v_{i}"), i],
+                )?;
+                Ok(())
+            });
+        }
+        let count: i64 = writer
+            .exec_immediate(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM settings WHERE key LIKE 'k_%'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, 10);
+        writer.shutdown().await;
     }
 }

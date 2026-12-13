@@ -7,7 +7,11 @@ use super::uninstall_paths::UninstallPaths;
 const SWATCH_PREFIX: &str = "swatch";
 const SHORT_NAME: &str = "sw";
 
-fn undeclared_in_dir(dir: &Path, declared: &HashSet<PathBuf>, include_short_name: bool) -> Vec<PathBuf> {
+fn undeclared_in_dir(
+    dir: &Path,
+    declared: &HashSet<PathBuf>,
+    include_short_name: bool,
+) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -38,7 +42,11 @@ pub fn detect_undeclared_artifacts(paths: &UninstallPaths) -> Vec<PathBuf> {
     if let Some(dir) = manifest_paths.systemd_units.first().and_then(parent_of) {
         dirs.push((dir, false));
     }
-    if let Some(dir) = manifest_paths.legacy_cleanup_paths.first().and_then(parent_of) {
+    if let Some(dir) = manifest_paths
+        .legacy_cleanup_paths
+        .first()
+        .and_then(parent_of)
+    {
         dirs.push((dir, false));
     }
     dirs.extend(
@@ -77,6 +85,9 @@ mod tests {
             ..ManifestPaths::default()
         };
         let paths = UninstallPaths::from_manifest(manifest, true, true);
-        assert_eq!(detect_undeclared_artifacts(&paths), vec![bin.join("swatch.new")]);
+        assert_eq!(
+            detect_undeclared_artifacts(&paths),
+            vec![bin.join("swatch.new")]
+        );
     }
 }

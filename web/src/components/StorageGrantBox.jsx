@@ -1,10 +1,15 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Check, Copy, Terminal } from 'lucide-preact';
 import { pushToast, t } from '../state/appStore.js';
 import { copyTextToClipboard } from '../utils/clipboard.js';
 
 export function StorageGrantBox({ command, message }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
 
   if (!command) return null;
 
@@ -14,10 +19,13 @@ export function StorageGrantBox({ command, message }) {
       if (ok) {
         setCopied(true);
         pushToast(t.value('copiedCommandBtn'), 'info');
-        setTimeout(() => setCopied(false), 2000);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopied(false), 2000);
+      } else {
+        pushToast(t.value('copyFailedToast'), 'error');
       }
     } catch {
-      pushToast(t.value('copyCommandBtn'), 'error');
+      pushToast(t.value('copyFailedToast'), 'error');
     }
   };
 

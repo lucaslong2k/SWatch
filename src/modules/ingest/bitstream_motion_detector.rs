@@ -38,12 +38,7 @@ impl BitstreamMotionDetector {
     /// Evaluates one incoming `MediaPacket` for `camera_id`.
     /// Returns `Some(confidence)` when compressed P-frame bitrate spikes exceed the dynamic
     /// EMA baseline across `BITSTREAM_CONSECUTIVE_SPIKES` consecutive frames outside cooldown.
-    pub fn observe_packet(
-        &self,
-        camera_id: i64,
-        pkt: &MediaPacket,
-        now_ms: i64,
-    ) -> Option<f32> {
+    pub fn observe_packet(&self, camera_id: i64, pkt: &MediaPacket, now_ms: i64) -> Option<f32> {
         if pkt.track != PacketTrack::Video || pkt.is_keyframe || pkt.data.is_empty() {
             return None;
         }

@@ -144,7 +144,7 @@ async fn recording_io_worker_isolated_backpressure_safety_paused_and_graceful_fi
         .exec_immediate(move |conn| {
             conn.execute(
                 "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, created_at) \
-                 VALUES('cam-v14-uuid', 'Cam V14', '10.12.25.10', 'rtsp://10.12.25.10:554/stream1', ?1, 1700000000000)",
+                 VALUES('cam-v14-uuid', 'Cam V14', '10.20.30.10', 'rtsp://10.20.30.10:554/stream1', ?1, 1700000000000)",
                 params![vol_id],
             )?;
             Ok(conn.last_insert_rowid())
@@ -178,8 +178,11 @@ async fn recording_io_worker_isolated_backpressure_safety_paused_and_graceful_fi
         vol_cfg,
     );
 
-    let mut io_worker =
-        RecordingIoWorker::start_with_delay_for_test(fmp4_writer, 4, Some(Duration::from_millis(35)));
+    let mut io_worker = RecordingIoWorker::start_with_delay_for_test(
+        fmp4_writer,
+        4,
+        Some(Duration::from_millis(35)),
+    );
     let codec = synthetic_h264_codec();
     let base_ms = 1_700_000_000_000i64;
 
@@ -216,10 +219,7 @@ async fn recording_io_worker_isolated_backpressure_safety_paused_and_graceful_fi
     io_worker.shutdown().await;
     assert!(io_worker.active_segment_id().is_none());
 
-    writer
-        .exec_immediate(|_| Ok(()))
-        .await
-        .unwrap();
+    writer.exec_immediate(|_| Ok(())).await.unwrap();
     let (seg_status, seg_rel, seg_size): (String, String, i64) = pool
         .read(|conn| {
             Ok(conn.query_row(
@@ -278,7 +278,10 @@ async fn recording_io_worker_isolated_backpressure_safety_paused_and_graceful_fi
 async fn cli_v14_posix_subcommands_clean_stdout_json_non_root_live_sync_and_sandbox_uninstall() {
     let tbl = format_table(
         &["ID", "NAME"],
-        &[vec!["1".into(), "Tapo C200".into()], vec!["2".into(), "Yoosee".into()]],
+        &[
+            vec!["1".into(), "Tapo C200".into()],
+            vec!["2".into(), "Yoosee".into()],
+        ],
     );
     assert!(tbl.contains("Tapo C200"));
     assert!(tbl.contains("---"));
@@ -307,28 +310,24 @@ async fn cli_v14_posix_subcommands_clean_stdout_json_non_root_live_sync_and_sand
         from_stdin: false,
     };
     assert!(check_admin_root_privilege_with_euid(&passwd_cmd, &user_dir, 1000, true).is_ok());
-    let denied = check_admin_root_privilege_with_euid(&passwd_cmd, &system_dir, 1000, true)
-        .unwrap_err();
+    let denied =
+        check_admin_root_privilege_with_euid(&passwd_cmd, &system_dir, 1000, true).unwrap_err();
     assert_eq!(denied.code, 4);
     assert!(denied.message.contains("sudo sw"));
 
     let sw_non_tty = parse_cli_invocation_with_tty(&["sw".into()], false).unwrap();
     assert!(matches!(sw_non_tty.cmd, CliCommand::QuickSummary));
 
-    let upd_apply = parse_cli_invocation_with_tty(
-        &["sw".into(), "update".into(), "apply".into()],
-        false,
-    )
-    .unwrap();
+    let upd_apply =
+        parse_cli_invocation_with_tty(&["sw".into(), "update".into(), "apply".into()], false)
+            .unwrap();
     assert!(matches!(
         upd_apply.cmd,
         CliCommand::UpdateApply { no_restart: false }
     ));
-    let upd_check = parse_cli_invocation_with_tty(
-        &["sw".into(), "update".into(), "check".into()],
-        false,
-    )
-    .unwrap();
+    let upd_check =
+        parse_cli_invocation_with_tty(&["sw".into(), "update".into(), "check".into()], false)
+            .unwrap();
     assert!(matches!(upd_check.cmd, CliCommand::UpdateCheck));
 
     let data_dir = TempDir::new().unwrap();

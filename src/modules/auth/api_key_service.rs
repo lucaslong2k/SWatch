@@ -65,10 +65,15 @@ pub async fn create_api_key(
 ) -> Result<CreatedApiKeyDto, AppError> {
     let name = req.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Tên API Key không được để trống".into()));
+        return Err(AppError::BadRequest(
+            "Tên API Key không được để trống".into(),
+        ));
     }
     let role = req.role.unwrap_or_else(|| "api_client".to_string());
-    if !matches!(role.as_str(), "admin" | "operator" | "viewer" | "api_client") {
+    if !matches!(
+        role.as_str(),
+        "admin" | "operator" | "viewer" | "api_client"
+    ) {
         return Err(AppError::BadRequest("Vai trò API Key không hợp lệ".into()));
     }
 

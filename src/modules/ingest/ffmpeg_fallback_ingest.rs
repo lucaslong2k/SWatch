@@ -5,12 +5,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, ChildStdout};
+use tokio::process::{Child, ChildStderr, ChildStdout};
+use tokio::task::JoinHandle;
 use url::Url;
 
 use crate::extensions::camera_ingest_trait::CameraIngestSource;
 use crate::utils::api_response::AppError;
 use crate::utils::command_runner::spawn_piped_async_child;
+use crate::utils::crypto_helper::redact_url_credentials;
 use crate::utils::time_formatter::unix_now_ms;
 
 use super::media_packet::{
@@ -18,9 +20,52 @@ use super::media_packet::{
 };
 
 const MAX_PIPE_BOX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_STDERR_TAIL_BYTES: usize = 4096;
 const FFMPEG_INIT_TIMEOUT: Duration = Duration::from_secs(12);
 const FFMPEG_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const VIDEO_TIMESCALE_90K: u64 = 90_000;
+
+fn spawn_stderr_drain(stderr: Option<ChildStderr>) -> Option<JoinHandle<String>> {
+    let err_pipe = stderr?;
+    Some(tokio::spawn(drain_stderr_tail(err_pipe)))
+}
+
+async fn drain_stderr_tail<R: tokio::io::AsyncRead + Unpin>(mut err_pipe: R) -> String {
+    let mut tail = Vec::with_capacity(MAX_STDERR_TAIL_BYTES);
+    let mut buf = [0u8; 1024];
+    loop {
+        match err_pipe.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if tail.len() + n > MAX_STDERR_TAIL_BYTES {
+                    let overflow = (tail.len() + n) - MAX_STDERR_TAIL_BYTES;
+                    if overflow >= tail.len() {
+                        tail.clear();
+                    } else {
+                        tail.drain(..overflow);
+                    }
+                }
+                let take = n.min(MAX_STDERR_TAIL_BYTES);
+                tail.extend_from_slice(&buf[n - take..n]);
+            }
+        }
+    }
+    String::from_utf8_lossy(&tail).trim().to_string()
+}
+
+async fn kill_and_reap_child(mut child: Child, stderr_task: Option<JoinHandle<String>>) -> String {
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+    if let Some(handle) = stderr_task {
+        tokio::time::timeout(Duration::from_millis(300), handle)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct FfmpegTrackMap {
@@ -42,6 +87,7 @@ pub struct FfmpegFallbackIngestSource {
     session_epoch: u64,
     child: Option<Child>,
     stdout: Option<ChildStdout>,
+    stderr_task: Option<JoinHandle<String>>,
     track_map: Option<FfmpegTrackMap>,
     codec_arc: Option<Arc<StreamCodecInfo>>,
     pending_moof: Option<Vec<u8>>,
@@ -49,12 +95,7 @@ pub struct FfmpegFallbackIngestSource {
 }
 
 impl FfmpegFallbackIngestSource {
-    pub fn new(
-        rtsp_url: Url,
-        username: &str,
-        password: &str,
-        transport_pref: &str,
-    ) -> Self {
+    pub fn new(rtsp_url: Url, username: &str, password: &str, transport_pref: &str) -> Self {
         Self {
             rtsp_url,
             username: username.to_string(),
@@ -63,6 +104,7 @@ impl FfmpegFallbackIngestSource {
             session_epoch: 0,
             child: None,
             stdout: None,
+            stderr_task: None,
             track_map: None,
             codec_arc: None,
             pending_moof: None,
@@ -87,8 +129,12 @@ impl FfmpegFallbackIngestSource {
 
     fn kill_child_sync(&mut self) {
         self.stdout = None;
+        if let Some(handle) = self.stderr_task.take() {
+            handle.abort();
+        }
         if let Some(mut child) = self.child.take() {
             let _ = child.start_kill();
+            let _ = child.try_wait();
         }
     }
 }
@@ -141,35 +187,62 @@ impl CameraIngestSource for FfmpegFallbackIngestSource {
                 "Không thể khởi chạy ffmpeg_fallback (kiểm tra binary ffmpeg): {e}"
             ))
         })?;
-        let mut stdout = child.stdout.take().ok_or_else(|| {
-            let _ = child.start_kill();
-            AppError::BadGateway("ffmpeg_fallback không mở được stdout pipe".into())
-        })?;
+        let stderr_task = spawn_stderr_drain(child.stderr.take());
+        let Some(mut stdout) = child.stdout.take() else {
+            let _ = kill_and_reap_child(child, stderr_task).await;
+            return Err(AppError::BadGateway(
+                "ffmpeg_fallback không mở được stdout pipe".into(),
+            ));
+        };
 
         let init_deadline = tokio::time::Instant::now() + FFMPEG_INIT_TIMEOUT;
-        let track_map = loop {
-            let read_res = tokio::time::timeout_at(init_deadline, read_next_mp4_box(&mut stdout))
-                .await
-                .map_err(|_| {
-                    let _ = child.start_kill();
-                    AppError::BadGateway("ffmpeg_fallback quá thời gian chờ header moov".into())
-                })?;
-            let Some((fourcc, body)) = read_res? else {
-                let _ = child.start_kill();
-                return Err(AppError::BadGateway(
-                    "ffmpeg_fallback kết thúc trước khi gửi header moov".into(),
-                ));
+        let track_map =
+            loop {
+                let read_res =
+                    match tokio::time::timeout_at(init_deadline, read_next_mp4_box(&mut stdout))
+                        .await
+                    {
+                        Ok(res) => res,
+                        Err(_) => {
+                            let _ = kill_and_reap_child(child, stderr_task).await;
+                            return Err(AppError::BadGateway(
+                                "ffmpeg_fallback quá thời gian chờ header moov".into(),
+                            ));
+                        }
+                    };
+                let box_opt = match read_res {
+                    Ok(v) => v,
+                    Err(err) => {
+                        let _ = kill_and_reap_child(child, stderr_task).await;
+                        return Err(err);
+                    }
+                };
+                let Some((fourcc, body)) = box_opt else {
+                    let stderr_tail = kill_and_reap_child(child, stderr_task).await;
+                    let detail = if stderr_tail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", redact_url_credentials(&stderr_tail))
+                    };
+                    return Err(AppError::BadGateway(format!(
+                        "ffmpeg_fallback kết thúc trước khi gửi header moov{detail}"
+                    )));
+                };
+                if &fourcc == b"moov" {
+                    match parse_init_moov_codec_info(&body) {
+                        Ok(tm) => break tm,
+                        Err(err) => {
+                            let _ = kill_and_reap_child(child, stderr_task).await;
+                            return Err(err);
+                        }
+                    }
+                }
             };
-            if &fourcc == b"moov" {
-                break parse_init_moov_codec_info(&body).inspect_err(|_| {
-                    let _ = child.start_kill();
-                })?;
-            }
-        };
 
         let codec = track_map.codec_info.clone();
         self.child = Some(child);
         self.stdout = Some(stdout);
+        self.stderr_task = stderr_task;
         self.codec_arc = Some(Arc::new(codec.clone()));
         self.track_map = Some(track_map);
         Ok(codec)
@@ -234,9 +307,11 @@ impl CameraIngestSource for FfmpegFallbackIngestSource {
         self.packet_queue.clear();
         self.track_map = None;
         self.codec_arc = None;
-        if let Some(mut child) = self.child.take() {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        let stderr_task = self.stderr_task.take();
+        if let Some(child) = self.child.take() {
+            let _ = kill_and_reap_child(child, stderr_task).await;
+        } else if let Some(handle) = stderr_task {
+            handle.abort();
         }
     }
 
@@ -245,7 +320,9 @@ impl CameraIngestSource for FfmpegFallbackIngestSource {
     }
 }
 
-async fn read_next_mp4_box(stdout: &mut ChildStdout) -> Result<Option<([u8; 4], Vec<u8>)>, AppError> {
+async fn read_next_mp4_box(
+    stdout: &mut ChildStdout,
+) -> Result<Option<([u8; 4], Vec<u8>)>, AppError> {
     let mut hdr = [0u8; 8];
     match stdout.read_exact(&mut hdr).await {
         Ok(_) => {}
@@ -266,7 +343,15 @@ async fn read_next_mp4_box(stdout: &mut ChildStdout) -> Result<Option<([u8; 4], 
             .await
             .map_err(|e| AppError::BadGateway(format!("Lỗi đọc extended size MP4: {e}")))?;
         let total = u64::from_be_bytes(ext);
-        total.saturating_sub(16) as usize
+        let body_u64 = total.checked_sub(16).ok_or_else(|| {
+            AppError::BadGateway("Extended box size < 16 từ ffmpeg_fallback".into())
+        })?;
+        if body_u64 > MAX_PIPE_BOX_BYTES as u64 {
+            return Err(AppError::BadGateway(format!(
+                "Box MP4 từ ffmpeg_fallback vượt giới hạn an toàn ({body_u64} bytes)"
+            )));
+        }
+        body_u64 as usize
     } else if size32 >= 8 {
         (size32 - 8) as usize
     } else {
@@ -758,9 +843,16 @@ pub fn demux_moof_mdat_packets(
             && default_size > 0
             && default_size <= 4
         {
-            let total_bytes = (sample_count * default_size as usize)
-                .min(mdat_payload.len().saturating_sub(payload_pos));
-            let slice = &mdat_payload[payload_pos..payload_pos + total_bytes];
+            let avail = mdat_payload.len().saturating_sub(payload_pos);
+            let total_bytes = sample_count
+                .checked_mul(default_size as usize)
+                .map_or(avail, |n| n.min(avail));
+            let Some(slice) = payload_pos
+                .checked_add(total_bytes)
+                .and_then(|end| mdat_payload.get(payload_pos..end))
+            else {
+                continue;
+            };
             let mut dts_raw = base_decode_time;
             for chunk in slice.chunks(160) {
                 if chunk.is_empty() {
@@ -768,11 +860,14 @@ pub fn demux_moof_mdat_packets(
                 }
                 let samples = (chunk.len() / usize::from(tracks.codec_info.audio_channels.max(1)))
                     .max(1) as u32;
+                let pts_90k = ((dts_raw as i128 * VIDEO_TIMESCALE_90K as i128)
+                    / i128::from(tracks.audio_timescale.max(1)))
+                    as i64;
                 packets.push(Arc::new(MediaPacket {
                     track: PacketTrack::Audio,
                     is_keyframe: true,
-                    pts_90k: dts_raw as i64,
-                    dts_90k: dts_raw as i64,
+                    pts_90k,
+                    dts_90k: pts_90k,
                     duration_90k: samples,
                     wall_clock_ms,
                     session_epoch,
@@ -782,13 +877,36 @@ pub fn demux_moof_mdat_packets(
                 }));
                 dts_raw = dts_raw.saturating_add(u64::from(samples));
             }
-            payload_pos += total_bytes;
+            payload_pos = payload_pos.saturating_add(total_bytes);
             sequential_cursor = payload_pos;
             continue;
         }
 
+        let per_sample_bytes = (usize::from(has_dur) * 4)
+            + (usize::from(has_size) * 4)
+            + (usize::from(has_flags) * 4)
+            + (usize::from(has_cto) * 4);
+        let max_samples = if let Some(max_entries) = trun
+            .len()
+            .saturating_sub(trun_pos)
+            .checked_div(per_sample_bytes)
+        {
+            sample_count.min(max_entries)
+        } else if let Some(max_mdat) = mdat_payload
+            .len()
+            .saturating_sub(payload_pos)
+            .checked_div(default_size as usize)
+        {
+            sample_count.min(max_mdat.saturating_add(1))
+        } else {
+            0
+        };
+
         let mut dts_raw = base_decode_time;
-        for idx in 0..sample_count {
+        for idx in 0..max_samples {
+            if payload_pos >= mdat_payload.len() {
+                break;
+            }
             let dur_raw = if has_dur && trun_pos + 4 <= trun.len() {
                 let v = u32::from_be_bytes([
                     trun[trun_pos],
@@ -840,20 +958,30 @@ pub fn demux_moof_mdat_packets(
                 0
             };
 
-            if size == 0 || payload_pos + size > mdat_payload.len() {
+            if size == 0 {
+                if !has_size {
+                    break;
+                }
                 dts_raw = dts_raw.saturating_add(u64::from(dur_raw));
                 continue;
             }
-            let sample_bytes = Bytes::copy_from_slice(&mdat_payload[payload_pos..payload_pos + size]);
-            payload_pos += size;
+            let Some(end_pos) = payload_pos.checked_add(size) else {
+                break;
+            };
+            let Some(raw_slice) = mdat_payload.get(payload_pos..end_pos) else {
+                dts_raw = dts_raw.saturating_add(u64::from(dur_raw));
+                continue;
+            };
+            let sample_bytes = Bytes::copy_from_slice(raw_slice);
+            payload_pos = end_pos;
 
             if is_video {
                 let ts_scale = u64::from(tracks.video_timescale.max(1));
-                let dts_90k = ((dts_raw as u128 * VIDEO_TIMESCALE_90K as u128) / ts_scale as u128)
-                    as i64;
+                let dts_90k =
+                    ((dts_raw as u128 * VIDEO_TIMESCALE_90K as u128) / ts_scale as u128) as i64;
                 let pts_raw = (dts_raw as i64).saturating_add(i64::from(cto_raw));
-                let pts_90k = ((pts_raw as i128 * VIDEO_TIMESCALE_90K as i128) / ts_scale as i128)
-                    as i64;
+                let pts_90k =
+                    ((pts_raw as i128 * VIDEO_TIMESCALE_90K as i128) / ts_scale as i128) as i64;
                 let dur_90k = if dur_raw > 0 {
                     (((u64::from(dur_raw) as u128 * VIDEO_TIMESCALE_90K as u128) / ts_scale as u128)
                         as u32)
@@ -862,7 +990,8 @@ pub fn demux_moof_mdat_packets(
                     3_600
                 };
                 // ISO/IEC 14496-12: sample_is_non_sync_sample is bit 16 (0x0001_0000).
-                let is_keyframe = (sample_flags & 0x0001_0000) == 0 && (idx == 0 || sample_flags != 0);
+                let is_keyframe =
+                    (sample_flags & 0x0001_0000) == 0 && (idx == 0 || sample_flags != 0);
                 packets.push(Arc::new(MediaPacket {
                     track: PacketTrack::Video,
                     is_keyframe,
@@ -884,11 +1013,14 @@ pub fn demux_moof_mdat_packets(
                         _ => 1024,
                     }
                 };
+                let pts_90k = ((dts_raw as i128 * VIDEO_TIMESCALE_90K as i128)
+                    / i128::from(tracks.audio_timescale.max(1)))
+                    as i64;
                 packets.push(Arc::new(MediaPacket {
                     track: PacketTrack::Audio,
                     is_keyframe: true,
-                    pts_90k: dts_raw as i64,
-                    dts_90k: dts_raw as i64,
+                    pts_90k,
+                    dts_90k: pts_90k,
                     duration_90k: dur_samples,
                     wall_clock_ms,
                     session_epoch,
@@ -903,4 +1035,93 @@ pub fn demux_moof_mdat_packets(
     }
 
     packets
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tokio::io::AsyncWriteExt;
+
+    use super::{
+        FfmpegTrackMap, MAX_STDERR_TAIL_BYTES, demux_moof_mdat_packets, drain_stderr_tail,
+    };
+    use crate::modules::ingest::media_packet::{AudioCodecType, StreamCodecInfo, VideoCodecType};
+
+    #[tokio::test]
+    async fn stderr_drain_prevents_pipe_deadlock_and_bounds_tail() {
+        let (mut tx, rx) = tokio::io::duplex(512);
+        let drain_task = tokio::spawn(drain_stderr_tail(rx));
+        let payload = vec![b'X'; MAX_STDERR_TAIL_BYTES * 3];
+        tx.write_all(&payload).await.unwrap();
+        tx.write_all(b"TAIL_MARKER").await.unwrap();
+        drop(tx);
+
+        let tail = drain_task.await.unwrap();
+        assert_eq!(tail.len(), MAX_STDERR_TAIL_BYTES);
+        assert!(tail.ends_with("TAIL_MARKER"));
+    }
+
+    #[test]
+    fn demux_moof_mdat_rejects_crafted_overflowing_trun_sizes_without_panic() {
+        let codec = Arc::new(StreamCodecInfo {
+            video_codec: VideoCodecType::H264,
+            width: 640,
+            height: 480,
+            fps: 25,
+            video_sample_entry: Vec::new(),
+            pixel_aspect_ratio: None,
+            param_fingerprint: b"h264-pcma-craft".to_vec(),
+            audio_codec: Some(AudioCodecType::Pcma),
+            audio_sample_rate: 8_000,
+            audio_channels: 1,
+            audio_sample_entry: None,
+        });
+        let tracks = FfmpegTrackMap {
+            video_track_id: 1,
+            video_timescale: 90_000,
+            audio_track_id: Some(2),
+            audio_timescale: 8_000,
+            codec_info: (*codec).clone(),
+        };
+
+        // Crafted trun for video (track 1) with sample_count=1 and size=u32::MAX,
+        // plus audio (track 2) G.711 coalescing with sample_count=u32::MAX, default_size=4.
+        let mut moof_body = Vec::new();
+        // Video traf (size=44): tfhd(20: default_size=u32::MAX) + trun(16: sample_count=0xFFFF_FFFF)
+        let mut v_traf = Vec::new();
+        v_traf.extend_from_slice(&20u32.to_be_bytes());
+        v_traf.extend_from_slice(b"tfhd");
+        v_traf.extend_from_slice(&0x0000_0010u32.to_be_bytes()); // default-sample-size-present
+        v_traf.extend_from_slice(&1u32.to_be_bytes()); // track_id = 1
+        v_traf.extend_from_slice(&u32::MAX.to_be_bytes()); // default_size = u32::MAX
+        v_traf.extend_from_slice(&16u32.to_be_bytes());
+        v_traf.extend_from_slice(b"trun");
+        v_traf.extend_from_slice(&0u32.to_be_bytes());
+        v_traf.extend_from_slice(&u32::MAX.to_be_bytes()); // sample_count = u32::MAX
+        moof_body.extend_from_slice(&((8 + v_traf.len()) as u32).to_be_bytes());
+        moof_body.extend_from_slice(b"traf");
+        moof_body.extend_from_slice(&v_traf);
+
+        // Audio traf (track 2) with sample_count=u32::MAX and default_size=4
+        let mut a_traf = Vec::new();
+        a_traf.extend_from_slice(&20u32.to_be_bytes());
+        a_traf.extend_from_slice(b"tfhd");
+        a_traf.extend_from_slice(&0x0000_0010u32.to_be_bytes());
+        a_traf.extend_from_slice(&2u32.to_be_bytes());
+        a_traf.extend_from_slice(&4u32.to_be_bytes());
+        a_traf.extend_from_slice(&16u32.to_be_bytes());
+        a_traf.extend_from_slice(b"trun");
+        a_traf.extend_from_slice(&0u32.to_be_bytes());
+        a_traf.extend_from_slice(&u32::MAX.to_be_bytes());
+        moof_body.extend_from_slice(&((8 + a_traf.len()) as u32).to_be_bytes());
+        moof_body.extend_from_slice(b"traf");
+        moof_body.extend_from_slice(&a_traf);
+
+        let mdat_payload = vec![0xD5u8; 32];
+        let pkts = demux_moof_mdat_packets(&moof_body, &mdat_payload, &tracks, &codec, 1, 1000);
+        // Video sample_count loop safely rejects overflowing size and audio coalescing caps cleanly to 32 bytes
+        assert_eq!(pkts.len(), 1);
+        assert_eq!(pkts[0].data.len(), 32);
+    }
 }

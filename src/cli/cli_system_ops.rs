@@ -21,6 +21,9 @@ use super::cli_json_output::render_json;
 use super::cli_readonly_db::open_readonly_pool_optional;
 use super::cli_runner::{SYSTEMD_SERVICE_PATH, detect_lan_ipv4};
 use super::cli_runtime_health::read_runtime_health;
+use super::cli_runtime_listener::{
+    format_listener_urls, format_url_authority_host, probe_listener, resolve_effective_listener,
+};
 use super::install_manifest::{map_system_path, resolve_lifecycle_root};
 use super::single_instance_guard::is_daemon_lock_held;
 
@@ -56,7 +59,11 @@ pub struct SystemSummarySnapshot {
     pub db_initialized: bool,
     pub db_schema_version: Option<i64>,
     pub db_uuid: String,
+    pub bind_host: String,
+    pub bind_addr: String,
     pub port: u16,
+    pub local_url: String,
+    pub lan_url: String,
     pub lan_ip: String,
     pub unit_status: String,
     pub daemon_reachable: bool,
@@ -106,11 +113,17 @@ pub fn query_systemd_unit_status() -> String {
 }
 
 pub fn probe_local_port(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], port)),
-        Duration::from_millis(200),
-    )
-    .is_ok()
+    probe_listener("0.0.0.0", port, Duration::from_millis(200)).is_some()
+        || TcpStream::connect_timeout(
+            &SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port)),
+            Duration::from_millis(200),
+        )
+        .is_ok()
+}
+
+fn probe_effective_daemon(data_dir: &Path, host: &str, port: u16, db_initialized: bool) -> bool {
+    is_daemon_lock_held(data_dir)
+        || (db_initialized && probe_listener(host, port, Duration::from_millis(200)).is_some())
 }
 
 fn read_db_snapshot(
@@ -259,15 +272,22 @@ pub fn collect_system_summary(data_dir: &Path) -> Result<SystemSummarySnapshot, 
             ),
         };
     let volumes = summarize_volumes(raw_volumes, &db_uuid);
+    let listener = resolve_effective_listener(data_dir, Some(port));
+    let lan_ip = detect_lan_ipv4();
+    let (local_url, lan_url) = format_listener_urls(&listener.host, listener.port, &lan_ip);
     let daemon_reachable =
-        is_daemon_lock_held(data_dir) || (db_initialized && probe_local_port(port));
+        probe_effective_daemon(data_dir, &listener.host, listener.port, db_initialized);
     Ok(SystemSummarySnapshot {
         db_path,
         db_initialized,
         db_schema_version: schema_version,
         db_uuid,
-        port,
-        lan_ip: detect_lan_ipv4(),
+        bind_host: listener.host,
+        bind_addr: listener.bind_addr,
+        port: listener.port,
+        local_url,
+        lan_url,
+        lan_ip,
         unit_status: query_systemd_unit_status(),
         daemon_reachable,
         hw,
@@ -312,7 +332,11 @@ fn render_status_json(s: &SystemSummarySnapshot, data_dir: &Path) -> Result<Stri
         "product_version": CURRENT_VERSION,
         "service_state": s.unit_status,
         "daemon_reachable": s.daemon_reachable,
+        "listen_host": s.bind_host,
+        "bind_addr": s.bind_addr,
         "listen_port": s.port,
+        "local_url": s.local_url,
+        "lan_url": s.lan_url,
         "data_dir": data_dir.display().to_string(),
         "db_initialized": s.db_initialized,
         "db_schema_version": s.db_schema_version,
@@ -361,7 +385,7 @@ fn render_status_text(s: &SystemSummarySnapshot, data_dir: &Path, color: bool) -
         s.unit_status.clone()
     };
     let mut out = format!(
-        "SWatch v{CURRENT_VERSION} | Systemd Unit: {unit} | Listener: {} (127.0.0.1:{})\n\
+        "SWatch v{CURRENT_VERSION} | Systemd Unit: {unit} | Listener: {} ({})\n\
          CPU / RAM : {:.1}% ({} cores) | RAM {}/{} MB ({:.1}% free)\n\
          Cameras   : {}/{} online ({} enabled, {} stalled)\n\
          Storage   : {storage_desc}\n\
@@ -371,7 +395,7 @@ fn render_status_text(s: &SystemSummarySnapshot, data_dir: &Path, color: bool) -
         } else {
             "offline"
         },
-        s.port,
+        s.bind_addr,
         s.hw.cpu_usage_pct,
         s.hw.cpu_cores,
         s.hw.ram_used_mb,
@@ -424,9 +448,11 @@ pub fn run_info_command_ext(data_dir: &Path, json_output: bool) -> Result<String
             "db_initialized": s.db_initialized,
             "db_schema_version": s.db_schema_version,
             "db_uuid": s.db_uuid,
+            "listen_host": s.bind_host,
+            "bind_addr": s.bind_addr,
             "server_port": s.port,
-            "lan_url": format!("http://{}:{}", s.lan_ip, s.port),
-            "local_url": format!("http://127.0.0.1:{}", s.port),
+            "lan_url": s.lan_url,
+            "local_url": s.local_url,
             "systemd_unit": s.unit_status,
             "daemon_reachable": s.daemon_reachable,
             "hardware": s.hw,
@@ -460,10 +486,11 @@ pub fn run_info_command_ext(data_dir: &Path, json_output: bool) -> Result<String
             .map_or_else(|| "chưa khởi tạo".to_string(), |v| v.to_string())
     ));
     out.push_str(&format!("DB UUID       : {}\n", s.db_uuid));
+    out.push_str(&format!("Server Bind   : {}\n", s.bind_addr));
     out.push_str(&format!("Server Port   : {}\n", s.port));
     out.push_str(&format!(
-        "LAN Access URL: http://{}:{} (Local: http://127.0.0.1:{})\n",
-        s.lan_ip, s.port, s.port
+        "LAN Access URL: {} (Local: {})\n",
+        s.lan_url, s.local_url
     ));
     out.push_str(&format!("Systemd Unit  : {}\n", s.unit_status));
     out.push_str(&format!(
@@ -555,21 +582,68 @@ pub fn run_service_command(
         return run_systemctl_action(action);
     }
     let unit_status = query_systemd_unit_status();
-    let port = open_readonly_pool_optional(data_dir)?
+    let db_port = open_readonly_pool_optional(data_dir)?
         .map(|pool| read_db_snapshot(&pool, data_dir))
         .transpose()?
-        .map_or(DEFAULT_PORT, |s| s.port);
-    let reachable = is_daemon_lock_held(data_dir) || probe_local_port(port);
+        .map(|s| s.port);
+    let listener = resolve_effective_listener(data_dir, db_port);
+    let reachable = is_daemon_lock_held(data_dir)
+        || probe_listener(&listener.host, listener.port, Duration::from_millis(200)).is_some();
+    let url_host = format_url_authority_host(&listener.host);
     if json_output {
         return Ok(render_json(&json!({
             "service_state": unit_status,
             "daemon_reachable": reachable,
-            "listen_port": port,
+            "listen_host": listener.host,
+            "bind_addr": listener.bind_addr,
+            "listen_port": listener.port,
+            "probe_host": url_host,
             "data_dir": data_dir.display().to_string(),
         }))?);
     }
     Ok(format!(
-        "Systemd Unit: {unit_status}\nListener    : {} (127.0.0.1:{port})\n",
-        if reachable { "listening" } else { "offline" }
+        "Systemd Unit: {unit_status}\nListener    : {} ({})\n",
+        if reachable { "listening" } else { "offline" },
+        listener.bind_addr
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::cli_runtime_listener::{RuntimeListener, write_runtime_listener_atomic};
+    use crate::cli::single_instance_guard::acquire_daemon_lock;
+    use tempfile::TempDir;
+
+    #[test]
+    fn status_reports_actual_bound_listener_address_and_urls() {
+        let dir = TempDir::new().unwrap();
+        let _lock = acquire_daemon_lock(dir.path()).unwrap();
+        write_runtime_listener_atomic(
+            dir.path(),
+            &RuntimeListener {
+                bind_addr: "[::1]:18443".to_string(),
+                host: "::1".to_string(),
+                port: 18443,
+                pid: std::process::id(),
+                updated_at_ms: 1_700_000_000_000,
+            },
+        )
+        .unwrap();
+
+        let status_json: serde_json::Value =
+            serde_json::from_str(&run_status_command_ext(dir.path(), true).unwrap()).unwrap();
+        assert_eq!(status_json["daemon_reachable"], true);
+        assert_eq!(status_json["listen_port"], 18443);
+        assert_eq!(status_json["listen_host"], "::1");
+        assert_eq!(status_json["bind_addr"], "[::1]:18443");
+        assert_eq!(status_json["local_url"], "http://[::1]:18443");
+
+        let status_text = run_status_command(dir.path()).unwrap();
+        assert!(status_text.contains("([::1]:18443)"));
+        assert!(!status_text.contains("(127.0.0.1:18443)"));
+
+        let svc_text = run_service_command(dir.path(), ServiceAction::Status, false).unwrap();
+        assert!(svc_text.contains("([::1]:18443)"));
+    }
 }

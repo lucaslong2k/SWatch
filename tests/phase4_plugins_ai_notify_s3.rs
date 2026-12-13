@@ -70,7 +70,11 @@ async fn send_json(
     } else {
         Body::empty()
     };
-    let resp = app.clone().oneshot(builder.body(req_body).unwrap()).await.unwrap();
+    let resp = app
+        .clone()
+        .oneshot(builder.body(req_body).unwrap())
+        .await
+        .unwrap();
     let status = resp.status();
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let parsed = serde_json::from_slice(&bytes).unwrap_or(json!({}));
@@ -274,13 +278,20 @@ async fn test_plugin_crud_secret_masking_drop_oldest_eco_and_circuit_breaker() {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "update plugin: {updated}");
-    let dec = swatch::modules::plugins::plugin_store::get_plugin_decrypted(&state, plugin_id).unwrap();
+    let dec =
+        swatch::modules::plugins::plugin_store::get_plugin_decrypted(&state, plugin_id).unwrap();
     assert_eq!(dec.config["api_key"], "cpai-real-secret-999");
     assert_eq!(dec.config["min_confidence"], 0.6);
 
     // 2. Verify Drop-Oldest capacity-1 slot per camera
-    state.plugin_manager.enqueue_frame(false, 42, Bytes::from_static(b"frame_1"), "motion").await;
-    let replaced = state.plugin_manager.enqueue_frame(false, 42, Bytes::from_static(b"frame_2"), "motion").await;
+    state
+        .plugin_manager
+        .enqueue_frame(false, 42, Bytes::from_static(b"frame_1"), "motion")
+        .await;
+    let replaced = state
+        .plugin_manager
+        .enqueue_frame(false, 42, Bytes::from_static(b"frame_2"), "motion")
+        .await;
     assert!(replaced, "capacity-1 slot must overwrite older frame");
     assert_eq!(state.plugin_manager.pending_slot_count().await, 1);
     let drained = state.plugin_manager.drain_pending_slots().await;
@@ -290,7 +301,12 @@ async fn test_plugin_crud_secret_masking_drop_oldest_eco_and_circuit_breaker() {
     // 3. Verify Eco Mode skips dispatch completely
     let img = Bytes::from(make_red_jpeg(160, 120));
     state.eco_power_save.store(true, Ordering::Relaxed);
-    assert!(!state.plugin_manager.enqueue_frame(true, 1, img.clone(), "motion").await);
+    assert!(
+        !state
+            .plugin_manager
+            .enqueue_frame(true, 1, img.clone(), "motion")
+            .await
+    );
     let evs = process_camera_frame_with_plugins(&state, 1, img.clone(), true)
         .await
         .unwrap();
@@ -311,7 +327,12 @@ async fn test_plugin_crud_secret_masking_drop_oldest_eco_and_circuit_breaker() {
     );
     let (st, list_val) = send_json(&app, "GET", "/api/v1/plugins", &admin_jwt, None).await;
     assert_eq!(st, StatusCode::OK);
-    let found = list_val.as_array().unwrap().iter().find(|p| p["id"] == plugin_id).unwrap();
+    let found = list_val
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == plugin_id)
+        .unwrap();
     assert_eq!(found["last_status"], "circuit_open");
 
     let mut got_circuit_event = false;
@@ -322,7 +343,10 @@ async fn test_plugin_crud_secret_masking_drop_oldest_eco_and_circuit_breaker() {
             got_circuit_event = true;
         }
     }
-    assert!(got_circuit_event, "SystemEvent::PluginCircuitOpened must be emitted");
+    assert!(
+        got_circuit_event,
+        "SystemEvent::PluginCircuitOpened must be emitted"
+    );
 
     srv_handle.abort();
 }
@@ -477,7 +501,11 @@ async fn test_codeproject_ai_bottom_center_zone_filtering_privacy_mask_and_thumb
     assert_eq!(items[0]["label"], "person");
     assert!(items[0]["zone_id"].as_i64().is_some());
     let boxes: Value = serde_json::from_str(items[0]["bbox_json"].as_str().unwrap()).unwrap();
-    assert_eq!(boxes.as_array().unwrap().len(), 1, "only the zone-matched high-conf person must persist");
+    assert_eq!(
+        boxes.as_array().unwrap().len(),
+        1,
+        "only the zone-matched high-conf person must persist"
+    );
 
     // Fetch redacted thumbnail HTTP endpoint
     let thumb_resp = app
@@ -541,7 +569,10 @@ async fn test_multi_channel_notifiers_and_rules_modes_snooze_cooldown() {
         &json!({ "webhook_url": format!("{mock_url}/zalo/bot"), "chat_id": "g1" }),
     )
     .unwrap();
-    z_bot.send_alert_with_snapshot(&alert, Some(&jpeg)).await.unwrap();
+    z_bot
+        .send_alert_with_snapshot(&alert, Some(&jpeg))
+        .await
+        .unwrap();
 
     let z_oa = ZaloNotifier::from_channel_and_config(
         "zalo_oa",
@@ -552,7 +583,9 @@ async fn test_multi_channel_notifiers_and_rules_modes_snooze_cooldown() {
         }),
     )
     .unwrap();
-    z_oa.send_alert_with_snapshot(&alert, Some(&jpeg)).await.unwrap();
+    z_oa.send_alert_with_snapshot(&alert, Some(&jpeg))
+        .await
+        .unwrap();
 
     let z_bridge = ZaloNotifier::from_channel_and_config(
         "zalo_bridge",
@@ -563,7 +596,10 @@ async fn test_multi_channel_notifiers_and_rules_modes_snooze_cooldown() {
         }),
     )
     .unwrap();
-    z_bridge.send_alert_with_snapshot(&alert, Some(&jpeg)).await.unwrap();
+    z_bridge
+        .send_alert_with_snapshot(&alert, Some(&jpeg))
+        .await
+        .unwrap();
 
     // 3. Discord Embed + Signed Generic Webhook HMAC-SHA256
     let discord = WebhookChannel::from_channel_and_config(
@@ -571,7 +607,10 @@ async fn test_multi_channel_notifiers_and_rules_modes_snooze_cooldown() {
         &json!({ "webhook_url": format!("{mock_url}/discord") }),
     )
     .unwrap();
-    discord.send_alert_with_snapshot(&alert, Some(&jpeg)).await.unwrap();
+    discord
+        .send_alert_with_snapshot(&alert, Some(&jpeg))
+        .await
+        .unwrap();
 
     let hook = WebhookChannel::from_channel_and_config(
         "webhook",
@@ -581,20 +620,34 @@ async fn test_multi_channel_notifiers_and_rules_modes_snooze_cooldown() {
         }),
     )
     .unwrap();
-    hook.send_alert_with_snapshot(&alert, Some(&jpeg)).await.unwrap();
+    hook.send_alert_with_snapshot(&alert, Some(&jpeg))
+        .await
+        .unwrap();
 
     let log = recs.lock().await;
-    assert!(log.iter().any(|r| r.target == "/bot999:TESTTOKEN/sendPhoto"));
-    assert!(log.iter().any(|r| r.target == "/bot999:TESTTOKEN/sendVideo"));
+    assert!(
+        log.iter()
+            .any(|r| r.target == "/bot999:TESTTOKEN/sendPhoto")
+    );
+    assert!(
+        log.iter()
+            .any(|r| r.target == "/bot999:TESTTOKEN/sendVideo")
+    );
     let oa_req = log.iter().find(|r| r.target == "/zalo/oa").unwrap();
-    assert_eq!(oa_req.headers.get("access_token").unwrap(), "zalo_oa_tok_123");
+    assert_eq!(
+        oa_req.headers.get("access_token").unwrap(),
+        "zalo_oa_tok_123"
+    );
     let br_req = log.iter().find(|r| r.target == "/zalo/bridge").unwrap();
     assert_eq!(br_req.headers.get("x-bridge-token").unwrap(), "bridge_sec");
     let disc_req = log.iter().find(|r| r.target == "/discord").unwrap();
     assert!(find_subslice(&disc_req.body, b"payload_json").is_some());
     let wh_req = log.iter().find(|r| r.target == "/webhook").unwrap();
     let sig_hdr = wh_req.headers.get("x-swatch-signature").unwrap();
-    let expected_sig = format!("sha256={}", hmac_sha256_hex(b"my_hmac_secret", &wh_req.body));
+    let expected_sig = format!(
+        "sha256={}",
+        hmac_sha256_hex(b"my_hmac_secret", &wh_req.body)
+    );
     assert_eq!(sig_hdr, &expected_sig);
     drop(log);
 
@@ -634,23 +687,21 @@ async fn test_multi_channel_notifiers_and_rules_modes_snooze_cooldown() {
     assert_eq!(test_ch["ok"], true);
 
     // 5. AlertRules matching (Home/Away/Night + Snooze + Urgent Infra Bypass) & Cooldown
-    let rules = vec![
-        AlertRuleDto {
-            id: 1,
-            name: "Away Person".into(),
-            camera_id: Some(1),
-            zone_id: None,
-            active_modes: vec!["away".into(), "night".into()],
-            trigger_types: vec!["ai_object".into(), "ac_power_lost".into()],
-            target_labels: vec!["person".into()],
-            min_confidence: 0.6,
-            schedule: json!({}),
-            channel_ids: vec![ch_id],
-            sync_offsite: true,
-            enabled: true,
-            created_at: unix_now_ms(),
-        },
-    ];
+    let rules = vec![AlertRuleDto {
+        id: 1,
+        name: "Away Person".into(),
+        camera_id: Some(1),
+        zone_id: None,
+        active_modes: vec!["away".into(), "night".into()],
+        trigger_types: vec!["ai_object".into(), "ac_power_lost".into()],
+        target_labels: vec!["person".into()],
+        min_confidence: 0.6,
+        schedule: json!({}),
+        channel_ids: vec![ch_id],
+        sync_offsite: true,
+        enabled: true,
+        created_at: unix_now_ms(),
+    }];
     let now = unix_now_ms();
     assert_eq!(
         evaluate_matching_rules(
@@ -819,7 +870,10 @@ async fn test_s3_sigv4_put_multipart_and_retry_offsite_endpoint() {
     .unwrap();
     let nine_mib = vec![0x42u8; 9 * 1024 * 1024];
     let reader: Pin<Box<dyn AsyncRead + Send>> = Box::pin(std::io::Cursor::new(nine_mib));
-    let mp_key = uploader.upload_evidence("1/clip_9mb.mp4", reader, 0).await.unwrap();
+    let mp_key = uploader
+        .upload_evidence("1/clip_9mb.mp4", reader, 0)
+        .await
+        .unwrap();
     assert_eq!(mp_key, "nvr/1/clip_9mb.mp4");
     assert!(multipart_seen.load(Ordering::Relaxed));
 
@@ -863,8 +917,14 @@ async fn test_s3_sigv4_put_multipart_and_retry_offsite_endpoint() {
     );
 
     let reqs = s3_recs.lock().await;
-    assert!(reqs.iter().any(|r| r.method == "PUT" && r.target.contains("partNumber=2")));
-    assert!(reqs.iter().any(|r| r.method == "PUT" && r.target.contains("offsite-ev-uuid.jpg")));
+    assert!(
+        reqs.iter()
+            .any(|r| r.method == "PUT" && r.target.contains("partNumber=2"))
+    );
+    assert!(
+        reqs.iter()
+            .any(|r| r.method == "PUT" && r.target.contains("offsite-ev-uuid.jpg"))
+    );
 
     srv_handle.abort();
 }

@@ -1,6 +1,6 @@
+use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::collections::BTreeSet;
-use std::collections::BTreeMap;
 use std::fs;
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -280,7 +280,8 @@ pub async fn scan_volume_smart_disks(state: &AppState) -> Vec<SmartDiskReport> {
     let mount_paths: Vec<String> = state
         .pool
         .read(|conn| {
-            let mut stmt = conn.prepare("SELECT mount_path FROM storage_volumes ORDER BY id ASC")?;
+            let mut stmt =
+                conn.prepare("SELECT mount_path FROM storage_volumes ORDER BY id ASC")?;
             let rows = stmt
                 .query_map([], |r| r.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -301,8 +302,12 @@ pub async fn scan_volume_smart_disks(state: &AppState) -> Vec<SmartDiskReport> {
         let scan_res = state
             .task_manager
             .run_limited(async move {
-                run_command_safe("smartctl", &["-H", "-A", "-j", &dev_clone], Duration::from_secs(10))
-                    .await
+                run_command_safe(
+                    "smartctl",
+                    &["-H", "-A", "-j", &dev_clone],
+                    Duration::from_secs(10),
+                )
+                .await
             })
             .await;
 

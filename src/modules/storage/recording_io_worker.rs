@@ -250,7 +250,9 @@ impl RecordingIoWorker {
 
     pub async fn flush_and_close(&self) {
         let (ack_tx, ack_rx) = oneshot::channel();
-        let send_fut = self.tx.send(RecordingIoCommand::FlushAndClose { ack: ack_tx });
+        let send_fut = self
+            .tx
+            .send(RecordingIoCommand::FlushAndClose { ack: ack_tx });
         if tokio::time::timeout(Duration::from_secs(FLUSH_TIMEOUT_SECS), send_fut)
             .await
             .is_ok_and(|res| res.is_ok())

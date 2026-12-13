@@ -10,7 +10,9 @@ pub use crate::utils::command_result::CommandResult;
 pub fn validate_safe_binary_name(bin: &str) -> Result<&str, AppError> {
     let trimmed = bin.trim();
     if trimmed.is_empty() {
-        return Err(AppError::BadRequest("Tên lệnh thực thi không hợp lệ".into()));
+        return Err(AppError::BadRequest(
+            "Tên lệnh thực thi không hợp lệ".into(),
+        ));
     }
     let file_name = Path::new(trimmed)
         .file_name()
@@ -19,7 +21,15 @@ pub fn validate_safe_binary_name(bin: &str) -> Result<&str, AppError> {
         .to_ascii_lowercase();
     if matches!(
         file_name.as_str(),
-        "sh" | "bash" | "dash" | "zsh" | "ash" | "cmd" | "cmd.exe" | "powershell" | "powershell.exe" | "pwsh"
+        "sh" | "bash"
+            | "dash"
+            | "zsh"
+            | "ash"
+            | "cmd"
+            | "cmd.exe"
+            | "powershell"
+            | "powershell.exe"
+            | "pwsh"
     ) {
         return Err(AppError::BadRequest(format!(
             "Cấm gọi trình thông dịch shell trực tiếp: {trimmed}"
@@ -197,5 +207,7 @@ pub fn spawn_detached_process(bin: &Path, args: &[&str]) -> Result<(), AppError>
         .stdin(Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|err| AppError::Internal(format!("Không thể khởi chạy '{}': {err}", bin.display())))
+        .map_err(|err| {
+            AppError::Internal(format!("Không thể khởi chạy '{}': {err}", bin.display()))
+        })
 }

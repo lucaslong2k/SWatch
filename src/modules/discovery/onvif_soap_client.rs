@@ -11,7 +11,9 @@ use url::Url;
 
 use crate::utils::api_response::AppError;
 use crate::utils::crypto_helper::random_alphanumeric;
-use crate::utils::http_client::{build_digest_auth_header, send_http_request};
+use crate::utils::http_client::{
+    RedirectSsrfPolicy, build_digest_auth_header, send_http_request_with_policy,
+};
 use crate::utils::ssrf_guard::{
     format_url_host, resolve_and_validate_probe_host, validate_probe_url,
 };
@@ -82,8 +84,14 @@ pub async fn send_onvif_soap(
     password: &str,
     body_inner: &str,
 ) -> Result<String, AppError> {
-    send_onvif_soap_with_timeout(xaddr, username, password, body_inner, Duration::from_secs(4))
-        .await
+    send_onvif_soap_with_timeout(
+        xaddr,
+        username,
+        password,
+        body_inner,
+        Duration::from_secs(4),
+    )
+    .await
 }
 
 fn is_onvif_auth_fault(body: &str) -> bool {
@@ -112,12 +120,13 @@ pub async fn send_onvif_soap_with_timeout(
         "content-type".to_string(),
         "application/soap+xml; charset=utf-8".to_string(),
     )];
-    let resp = send_http_request(
+    let resp = send_http_request_with_policy(
         Method::POST,
         url.as_str(),
         &headers,
         envelope.clone().into_bytes(),
         timeout,
+        RedirectSsrfPolicy::CameraProbe,
     )
     .await?;
 
@@ -127,13 +136,8 @@ pub async fn send_onvif_soap_with_timeout(
                 .headers
                 .get("www-authenticate")
                 .and_then(|v| v.to_str().ok())
-            && let Some(digest_hdr) = build_digest_auth_header(
-                www_auth,
-                "POST",
-                url.path(),
-                username,
-                password,
-            )
+            && let Some(digest_hdr) =
+                build_digest_auth_header(www_auth, "POST", url.path(), username, password)
         {
             let auth_headers = vec![
                 (
@@ -142,12 +146,13 @@ pub async fn send_onvif_soap_with_timeout(
                 ),
                 ("authorization".to_string(), digest_hdr),
             ];
-            let retry = send_http_request(
+            let retry = send_http_request_with_policy(
                 Method::POST,
                 url.as_str(),
                 &auth_headers,
                 envelope.into_bytes(),
                 timeout,
+                RedirectSsrfPolicy::CameraProbe,
             )
             .await?;
             if retry.status.is_success() {
@@ -442,8 +447,7 @@ pub fn select_best_profile_streams(
     let mjpeg_fallback_rtsp = profiles
         .iter()
         .find(|p| {
-            p.rtsp_url.is_some()
-                && is_mjpeg_profile(p.video_encoding.as_deref(), &p.name, &p.token)
+            p.rtsp_url.is_some() && is_mjpeg_profile(p.video_encoding.as_deref(), &p.name, &p.token)
         })
         .and_then(|p| p.rtsp_url.clone());
 
@@ -521,7 +525,8 @@ pub async fn probe_onvif_device(
         .events_xaddr
         .map(|u| rewrite_uri_host(ip, Some(port), &u));
 
-    let profiles_xml = send_onvif_soap(&media_xaddr, username, password, "<trt:GetProfiles/>").await?;
+    let profiles_xml =
+        send_onvif_soap(&media_xaddr, username, password, "<trt:GetProfiles/>").await?;
     let parsed_profiles = parse_media_profiles(&profiles_xml);
     if parsed_profiles.is_empty() {
         return Err(AppError::BadGateway(

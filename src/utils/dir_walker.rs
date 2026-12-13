@@ -81,7 +81,16 @@ mod tests {
         fs::write(dir.path().join("y.bin"), [0u8; 5]).unwrap();
         std::os::unix::fs::symlink(dir.path().join("y.bin"), dir.path().join("link")).unwrap();
         let stats = TreeStats::of_path(dir.path());
-        assert_eq!(stats, TreeStats { files: 2, bytes: 15 });
-        assert_eq!(TreeStats::of_path(&dir.path().join("missing")), TreeStats::default());
+        assert_eq!(
+            stats,
+            TreeStats {
+                files: 2,
+                bytes: 15
+            }
+        );
+        assert_eq!(
+            TreeStats::of_path(&dir.path().join("missing")),
+            TreeStats::default()
+        );
     }
 }

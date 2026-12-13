@@ -323,11 +323,30 @@ export function OverviewPage() {
         <h2 class="font-bold text-sm text-slate-900 dark:text-white">
           {t.value('storageVolumesTitle')}
         </h2>
-        <div class="space-y-3">
-          {volumes.map((vol) => (
-            <DiskSafetyBar key={vol.id} volume={vol} onPrune={handlePrune} isAdmin={isAdmin} />
-          ))}
-        </div>
+        {!data ? (
+          <div class="text-xs text-slate-500">{t.value('loadingLabel')}</div>
+        ) : volumes.length === 0 ? (
+          <div class="p-6 rounded-xl border border-dashed border-slate-300 dark:border-emerald-950/70 text-center space-y-2">
+            <div class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t.value('noStorageVolumes')}
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => navigate('/storage')}
+                class="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 cursor-pointer"
+              >
+                {t.value('addVolume')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div class="space-y-3">
+            {volumes.map((vol) => (
+              <DiskSafetyBar key={vol.id} volume={vol} onPrune={handlePrune} isAdmin={isAdmin} />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

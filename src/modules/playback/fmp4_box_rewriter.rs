@@ -85,12 +85,8 @@ pub(super) fn rewrite_init_segment_inner(
                     let is_audio = trak_is_audio(cbody);
                     if !(strip_audio && is_audio) {
                         let flac_opt = if is_audio { remux_audio_flac } else { None };
-                        let trak = rewrite_trak_box(
-                            cbody,
-                            total_duration_90k,
-                            mvhd_timescale,
-                            flac_opt,
-                        );
+                        let trak =
+                            rewrite_trak_box(cbody, total_duration_90k, mvhd_timescale, flac_opt);
                         moov_body.extend_from_slice(&trak);
                     }
                 } else if ctag == b"mvex" {
@@ -119,8 +115,8 @@ pub(super) fn scale_ticks(ticks_90k: u64, target_timescale: u64) -> u64 {
     if ticks_90k == 0 {
         return 0;
     }
-    ((u128::from(ticks_90k) * u128::from(target_timescale)) / u128::from(VIDEO_TIMESCALE))
-        .max(1) as u64
+    ((u128::from(ticks_90k) * u128::from(target_timescale)) / u128::from(VIDEO_TIMESCALE)).max(1)
+        as u64
 }
 
 fn extract_mvhd_timescale(moov_body: &[u8]) -> Option<u64> {
@@ -205,9 +201,8 @@ fn extract_trak_stsd_box(trak_body: &[u8]) -> Option<Vec<u8>> {
                             let stbl = &minf[ipos + 8..ipos + ilen];
                             let mut spos = 0usize;
                             while spos + 8 <= stbl.len() {
-                                let slen = u32::from_be_bytes(
-                                    stbl[spos..spos + 4].try_into().ok()?,
-                                ) as usize;
+                                let slen = u32::from_be_bytes(stbl[spos..spos + 4].try_into().ok()?)
+                                    as usize;
                                 if slen < 8 || spos + slen > stbl.len() {
                                     break;
                                 }
@@ -296,9 +291,8 @@ fn parse_audio_trak_meta(trak_body: &[u8]) -> Option<InitAudioMeta> {
                             let stbl = &minf[ipos + 8..ipos + ilen];
                             let mut spos = 0usize;
                             while spos + 8 <= stbl.len() {
-                                let slen = u32::from_be_bytes(
-                                    stbl[spos..spos + 4].try_into().ok()?,
-                                ) as usize;
+                                let slen = u32::from_be_bytes(stbl[spos..spos + 4].try_into().ok()?)
+                                    as usize;
                                 if slen < 8 || spos + slen > stbl.len() {
                                     break;
                                 }
@@ -417,16 +411,14 @@ fn rewrite_mdia_box(
             let mut mdhd = mdia_body[pos..pos + len].to_vec();
             if let Some(d90) = dur90k {
                 if mdhd.len() >= 32 && mdhd[8] == 0 {
-                    let ts = u64::from(u32::from_be_bytes([
-                        mdhd[20], mdhd[21], mdhd[22], mdhd[23],
-                    ]));
+                    let ts =
+                        u64::from(u32::from_be_bytes([mdhd[20], mdhd[21], mdhd[22], mdhd[23]]));
                     let scaled = if ts > 0 { scale_ticks(d90, ts) } else { d90 };
                     mdhd[24..28]
                         .copy_from_slice(&(scaled.min(u64::from(u32::MAX)) as u32).to_be_bytes());
                 } else if mdhd.len() >= 40 && mdhd[8] == 1 {
-                    let ts = u64::from(u32::from_be_bytes([
-                        mdhd[28], mdhd[29], mdhd[30], mdhd[31],
-                    ]));
+                    let ts =
+                        u64::from(u32::from_be_bytes([mdhd[28], mdhd[29], mdhd[30], mdhd[31]]));
                     let scaled = if ts > 0 { scale_ticks(d90, ts) } else { d90 };
                     mdhd[32..40].copy_from_slice(&scaled.to_be_bytes());
                 }
@@ -522,8 +514,8 @@ fn rewrite_mvex_box(body: &[u8], strip_audio: bool, total_duration_90k: Option<u
     let mut pos = 0usize;
     let mut saw_mehd = false;
     while pos + 8 <= body.len() {
-        let len = u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]])
-            as usize;
+        let len =
+            u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
         if len < 8 || pos + len > body.len() {
             break;
         }
@@ -542,7 +534,12 @@ fn rewrite_mvex_box(body: &[u8], strip_audio: bool, total_duration_90k: Option<u
             inner.extend_from_slice(&mehd);
         } else if tag == b"trex" {
             let track_id = if pos + 16 <= body.len() {
-                u32::from_be_bytes([body[pos + 12], body[pos + 13], body[pos + 14], body[pos + 15]])
+                u32::from_be_bytes([
+                    body[pos + 12],
+                    body[pos + 13],
+                    body[pos + 14],
+                    body[pos + 15],
+                ])
             } else {
                 1
             };
@@ -626,7 +623,8 @@ pub(super) fn inspect_moof_for_flac(
     if moof_raw.len() < 16 || &moof_raw[4..8] != b"moof" {
         return None;
     }
-    let moof_len = u32::from_be_bytes([moof_raw[0], moof_raw[1], moof_raw[2], moof_raw[3]]) as usize;
+    let moof_len =
+        u32::from_be_bytes([moof_raw[0], moof_raw[1], moof_raw[2], moof_raw[3]]) as usize;
     if moof_len < 16 || moof_len > moof_raw.len() {
         return None;
     }
@@ -766,7 +764,8 @@ pub(super) fn rewrite_moof_and_mdat_prefix(
     if moof_raw.len() < 16 || &moof_raw[4..8] != b"moof" {
         return (Vec::new(), 0, 0, 0, false, 0);
     }
-    let moof_len = u32::from_be_bytes([moof_raw[0], moof_raw[1], moof_raw[2], moof_raw[3]]) as usize;
+    let moof_len =
+        u32::from_be_bytes([moof_raw[0], moof_raw[1], moof_raw[2], moof_raw[3]]) as usize;
     if moof_len < 16 || moof_len > moof_raw.len() {
         return (Vec::new(), 0, 0, 0, false, 0);
     }
@@ -918,12 +917,14 @@ fn inspect_and_patch_traf(
 
     let mut pos = 8usize;
     while pos + 8 <= out.len() {
-        let clen = u32::from_be_bytes([out[pos], out[pos + 1], out[pos + 2], out[pos + 3]]) as usize;
+        let clen =
+            u32::from_be_bytes([out[pos], out[pos + 1], out[pos + 2], out[pos + 3]]) as usize;
         if clen < 8 || pos + clen > out.len() {
             break;
         }
         if &out[pos + 4..pos + 8] == b"tfhd" && clen >= 16 {
-            track_id = u32::from_be_bytes([out[pos + 12], out[pos + 13], out[pos + 14], out[pos + 15]]);
+            track_id =
+                u32::from_be_bytes([out[pos + 12], out[pos + 13], out[pos + 14], out[pos + 15]]);
             break;
         }
         pos += clen;
@@ -937,14 +938,16 @@ fn inspect_and_patch_traf(
 
     pos = 8;
     while pos + 8 <= out.len() {
-        let clen = u32::from_be_bytes([out[pos], out[pos + 1], out[pos + 2], out[pos + 3]]) as usize;
+        let clen =
+            u32::from_be_bytes([out[pos], out[pos + 1], out[pos + 2], out[pos + 3]]) as usize;
         if clen < 8 || pos + clen > out.len() {
             break;
         }
         let ctag = [out[pos + 4], out[pos + 5], out[pos + 6], out[pos + 7]];
         if &ctag == b"trun" && clen >= 16 {
-            let flags = u32::from_be_bytes([out[pos + 8], out[pos + 9], out[pos + 10], out[pos + 11]])
-                & 0x00FF_FFFF;
+            let flags =
+                u32::from_be_bytes([out[pos + 8], out[pos + 9], out[pos + 10], out[pos + 11]])
+                    & 0x00FF_FFFF;
             let sample_count =
                 u32::from_be_bytes([out[pos + 12], out[pos + 13], out[pos + 14], out[pos + 15]])
                     as usize;
@@ -961,12 +964,8 @@ fn inspect_and_patch_traf(
             }
             for s_idx in 0..sample_count {
                 if (flags & 0x0100) != 0 && cur + 4 <= pos + clen {
-                    let raw_dur = u32::from_be_bytes([
-                        out[cur],
-                        out[cur + 1],
-                        out[cur + 2],
-                        out[cur + 3],
-                    ]);
+                    let raw_dur =
+                        u32::from_be_bytes([out[cur], out[cur + 1], out[cur + 2], out[cur + 3]]);
                     let fixed_dur = if raw_dur == 0 {
                         out[cur..cur + 4].copy_from_slice(&fallback_dur.to_be_bytes());
                         fallback_dur
@@ -977,12 +976,9 @@ fn inspect_and_patch_traf(
                     cur += 4;
                 }
                 if (flags & 0x0200) != 0 && cur + 4 <= pos + clen {
-                    byte_sum += u32::from_be_bytes([
-                        out[cur],
-                        out[cur + 1],
-                        out[cur + 2],
-                        out[cur + 3],
-                    ]) as usize;
+                    byte_sum +=
+                        u32::from_be_bytes([out[cur], out[cur + 1], out[cur + 2], out[cur + 3]])
+                            as usize;
                     cur += 4;
                 }
                 if (flags & 0x0400) != 0 && cur + 4 <= pos + clen {
@@ -996,7 +992,11 @@ fn inspect_and_patch_traf(
                 }
             }
         } else if &ctag == b"tfdt" {
-            let target_tfdt = if track_id == 1 { video_tfdt } else { audio_tfdt };
+            let target_tfdt = if track_id == 1 {
+                video_tfdt
+            } else {
+                audio_tfdt
+            };
             let ver = out[pos + 8];
             if ver == 1 && clen >= 20 {
                 out[pos + 12..pos + 20].copy_from_slice(&target_tfdt.to_be_bytes());

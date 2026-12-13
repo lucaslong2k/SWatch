@@ -118,10 +118,11 @@ impl ZaloNotifier {
         alert: &DispatchAlertPayload,
         jpeg_bytes: Option<&[u8]>,
     ) -> Result<(), AppError> {
-        let text = format!("{}\n[{}]\n{}", alert.title, alert.camera_name, alert.message);
-        let snap_b64 = jpeg_bytes
-            .filter(|b| !b.is_empty())
-            .map(|b| B64.encode(b));
+        let text = format!(
+            "{}\n[{}]\n{}",
+            alert.title, alert.camera_name, alert.message
+        );
+        let snap_b64 = jpeg_bytes.filter(|b| !b.is_empty()).map(|b| B64.encode(b));
 
         let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
         let body = match self.mode {

@@ -59,7 +59,8 @@ impl Drop for MultipartAbortGuard {
             let key = self.object_key.clone();
             handle.spawn(async move {
                 let query = format!("uploadId={}", aws_uri_encode(&id, true));
-                let _ = send_s3_request(&cfg, Method::DELETE, &key, Some(&query), &[], b"", 30).await;
+                let _ =
+                    send_s3_request(&cfg, Method::DELETE, &key, Some(&query), &[], b"", 30).await;
             });
         }
     }
@@ -102,7 +103,8 @@ impl S3EvidenceUploader {
             || secret_access_key.is_empty()
         {
             return Err(AppError::BadRequest(
-                "Plugin S3/R2 yêu cầu endpoint_url, bucket, access_key_id và secret_access_key".into(),
+                "Plugin S3/R2 yêu cầu endpoint_url, bucket, access_key_id và secret_access_key"
+                    .into(),
             ));
         }
 
@@ -153,9 +155,16 @@ impl S3EvidenceUploader {
     /// Lightweight HeadBucket connectivity check measuring roundtrip latency (0 objects written).
     pub async fn head_bucket(&self) -> Result<u64, AppError> {
         let started = Instant::now();
-        let (status, _, body) =
-            send_s3_request(&self.cfg, Method::HEAD, "", None, &[], b"", S3_HEAD_TIMEOUT_SECS)
-                .await?;
+        let (status, _, body) = send_s3_request(
+            &self.cfg,
+            Method::HEAD,
+            "",
+            None,
+            &[],
+            b"",
+            S3_HEAD_TIMEOUT_SECS,
+        )
+        .await?;
         let latency_ms = started.elapsed().as_millis() as u64;
         if status.is_success() {
             Ok(latency_ms)
@@ -274,7 +283,11 @@ impl S3EvidenceUploader {
         if status.is_success() {
             Ok(())
         } else {
-            Err(format_s3_http_error("CompleteMultipartUpload", status, &body))
+            Err(format_s3_http_error(
+                "CompleteMultipartUpload",
+                status,
+                &body,
+            ))
         }
     }
 }
@@ -286,10 +299,9 @@ async fn fill_part_buffer(
 ) -> Result<(usize, bool), AppError> {
     let mut filled = already_filled;
     while filled < buf.len() {
-        let n = reader
-            .read(&mut buf[filled..])
-            .await
-            .map_err(|e| AppError::BadGateway(format!("Luồng dữ liệu bằng chứng gián đoạn: {e}")))?;
+        let n = reader.read(&mut buf[filled..]).await.map_err(|e| {
+            AppError::BadGateway(format!("Luồng dữ liệu bằng chứng gián đoạn: {e}"))
+        })?;
         if n == 0 {
             return Ok((filled, true));
         }
@@ -331,10 +343,9 @@ impl OffsiteEvidenceUploader for S3EvidenceUploader {
 
         // More than 8 MiB: peek next byte to confirm EOF wasn't at exact boundary.
         let mut extra_byte = [0u8; 1];
-        let n_peek = reader
-            .read(&mut extra_byte)
-            .await
-            .map_err(|e| AppError::BadGateway(format!("Luồng dữ liệu bằng chứng gián đoạn: {e}")))?;
+        let n_peek = reader.read(&mut extra_byte).await.map_err(|e| {
+            AppError::BadGateway(format!("Luồng dữ liệu bằng chứng gián đoạn: {e}"))
+        })?;
         if n_peek == 0 {
             let (status, _, body) = send_s3_request(
                 &self.cfg,
@@ -360,7 +371,10 @@ impl OffsiteEvidenceUploader for S3EvidenceUploader {
         };
 
         let mut parts = Vec::new();
-        let etag1 = match self.upload_part(&object_key, &upload_id, 1, &buf[..first_len]).await {
+        let etag1 = match self
+            .upload_part(&object_key, &upload_id, 1, &buf[..first_len])
+            .await
+        {
             Ok(et) => et,
             Err(err) => {
                 guard.abort_now().await;
@@ -380,7 +394,10 @@ impl OffsiteEvidenceUploader for S3EvidenceUploader {
             if len == 0 {
                 break;
             }
-            let etag = match self.upload_part(&object_key, &upload_id, part_num, &buf[..len]).await {
+            let etag = match self
+                .upload_part(&object_key, &upload_id, part_num, &buf[..len])
+                .await
+            {
                 Ok(et) => et,
                 Err(err) => {
                     guard.abort_now().await;
@@ -394,7 +411,10 @@ impl OffsiteEvidenceUploader for S3EvidenceUploader {
             }
         }
 
-        if let Err(err) = self.complete_multipart(&object_key, &upload_id, &parts).await {
+        if let Err(err) = self
+            .complete_multipart(&object_key, &upload_id, &parts)
+            .await
+        {
             guard.abort_now().await;
             return Err(err);
         }

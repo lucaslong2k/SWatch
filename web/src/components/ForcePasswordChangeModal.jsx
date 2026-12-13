@@ -101,7 +101,10 @@ export function ForcePasswordChangeModal() {
         />
 
         {error && (
-          <div class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs font-medium text-rose-600 dark:text-rose-400">
+          <div
+            role="alert"
+            class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs font-medium text-rose-600 dark:text-rose-400"
+          >
             {error}
           </div>
         )}

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -9,15 +10,20 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
-use hyper_rustls::HttpsConnector;
+use hyper_rustls::{ConfigBuilderExt, HttpsConnector};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use md5_crate::{Digest as _, Md5};
+use rustls::pki_types::ServerName;
+use tokio_rustls::TlsConnector;
 use url::Url;
 
 use super::api_response::AppError;
 use super::crypto_helper::random_alphanumeric;
+use super::ssrf_guard::{
+    resolve_and_validate_outbound_addrs, resolve_and_validate_probe_host, validate_probe_url,
+};
 
 pub const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 5;
 pub const MAX_RESPONSE_BODY_BYTES: usize = 512 * 1024;
@@ -26,6 +32,7 @@ pub type HttpBoxBody = BoxBody<Bytes, std::io::Error>;
 pub type SharedHttpsClient = Client<HttpsConnector<HttpConnector>, HttpBoxBody>;
 
 static SHARED_HTTPS_CLIENT: OnceLock<Result<SharedHttpsClient, String>> = OnceLock::new();
+static PINNED_TLS_CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct HttpResponseData {
@@ -60,13 +67,9 @@ pub fn build_multipart_form_body(
     file_field: Option<(&str, &str, &str, &[u8])>,
 ) -> (String, Vec<u8>) {
     let boundary = format!("----SWatchBoundary{}", random_alphanumeric(16));
-    let mut body = Vec::with_capacity(
-        256 + file_field.map(|(_, _, _, b)| b.len()).unwrap_or(0),
-    );
+    let mut body = Vec::with_capacity(256 + file_field.map(|(_, _, _, b)| b.len()).unwrap_or(0));
 
-    let sanitize_quoted = |raw: &str| -> String {
-        raw.replace(['\r', '\n', '"'], "_")
-    };
+    let sanitize_quoted = |raw: &str| -> String { raw.replace(['\r', '\n', '"'], "_") };
 
     for (name, val) in fields {
         let safe_name = sanitize_quoted(name);
@@ -135,8 +138,182 @@ pub struct HttpRawResponseData {
     pub body: Bytes,
 }
 
-/// Sends an HTTP/HTTPS request via `hyper` + `hyper-rustls`, following up to 5 HTTP redirects
-/// (`301`/`302`/`303`/`307`/`308` as used by GitHub Releases) and returning bounded raw bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedirectSsrfPolicy {
+    OutboundService,
+    CameraProbe,
+}
+
+fn shared_tls_config() -> Result<Arc<rustls::ClientConfig>, AppError> {
+    let init = PINNED_TLS_CONFIG.get_or_init(|| {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("Không khởi tạo được phiên bản TLS mặc định: {e}"))?
+            .with_native_roots()
+            .map_err(|e| format!("Không nạp được chứng chỉ gốc TLS hệ thống: {e}"))?
+            .with_no_client_auth();
+        Ok(Arc::new(cfg))
+    });
+    init.as_ref()
+        .map(Arc::clone)
+        .map_err(|e| AppError::Internal(e.clone()))
+}
+
+async fn resolve_target_for_policy(
+    target_url: &str,
+    policy: RedirectSsrfPolicy,
+    strict_probe_literal: bool,
+) -> Result<(Url, Vec<SocketAddr>), AppError> {
+    match policy {
+        RedirectSsrfPolicy::OutboundService => {
+            resolve_and_validate_outbound_addrs(target_url, &["http", "https"]).await
+        }
+        RedirectSsrfPolicy::CameraProbe => {
+            let parsed = if strict_probe_literal {
+                validate_probe_url(target_url)?
+            } else {
+                let u = Url::parse(target_url.trim())
+                    .map_err(|e| AppError::BadRequest(format!("URL không hợp lệ: {e}")))?;
+                if !matches!(u.scheme(), "http" | "https") {
+                    return Err(AppError::Forbidden(format!(
+                        "Giao thức '{}' không được phép cho camera probe",
+                        u.scheme()
+                    )));
+                }
+                u
+            };
+            let raw_host = parsed
+                .host_str()
+                .ok_or_else(|| AppError::BadRequest("URL thiếu địa chỉ máy chủ".into()))?;
+            let clean = raw_host
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']');
+            let port = parsed.port_or_known_default().unwrap_or(80);
+            if let Ok(ip) = clean.parse::<IpAddr>() {
+                Ok((parsed, vec![SocketAddr::new(ip, port)]))
+            } else {
+                let (_, ips) = resolve_and_validate_probe_host(raw_host).await?;
+                let addrs = ips
+                    .into_iter()
+                    .map(|ip| SocketAddr::new(ip, port))
+                    .collect();
+                Ok((parsed, addrs))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+async fn validate_redirect_target(
+    target_url: &str,
+    policy: RedirectSsrfPolicy,
+) -> Result<Vec<SocketAddr>, AppError> {
+    resolve_target_for_policy(target_url, policy, true)
+        .await
+        .map(|(_, addrs)| addrs)
+}
+
+async fn send_pinned_http1_request(
+    target_url: &Url,
+    pinned_addrs: &[SocketAddr],
+    method: Method,
+    headers: &[(String, String)],
+    body_bytes: &[u8],
+    timeout_dur: Duration,
+) -> Result<hyper::Response<Incoming>, AppError> {
+    let raw_host = target_url
+        .host_str()
+        .ok_or_else(|| AppError::BadRequest("URL thiếu địa chỉ máy chủ".into()))?;
+    let authority = match target_url.port() {
+        Some(p) => format!("{raw_host}:{p}"),
+        None => raw_host.to_string(),
+    };
+    let path = if target_url.path().is_empty() {
+        "/"
+    } else {
+        target_url.path()
+    };
+    let path_and_query = match target_url.query() {
+        Some(q) => format!("{path}?{q}"),
+        None => path.to_string(),
+    };
+
+    let has_host_hdr = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host"));
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(&path_and_query)
+        .header("user-agent", "SWatch-NVR/1.3")
+        .header("content-length", body_bytes.len().to_string())
+        .header("connection", "close");
+    if !has_host_hdr {
+        builder = builder.header("host", &authority);
+    }
+
+    for (k, v) in headers {
+        let name = HeaderName::from_bytes(k.as_bytes())
+            .map_err(|e| AppError::BadRequest(format!("Header HTTP không hợp lệ '{k}': {e}")))?;
+        let val = HeaderValue::from_str(v)
+            .map_err(|e| AppError::BadRequest(format!("Giá trị Header không hợp lệ: {e}")))?;
+        builder = builder.header(name, val);
+    }
+
+    let req = builder
+        .body(full_body(body_bytes.to_vec()))
+        .map_err(|e| AppError::Internal(format!("Lỗi dựng request HTTP: {e}")))?;
+
+    let is_https = target_url.scheme().eq_ignore_ascii_case("https");
+    let sni_host = raw_host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+
+    tokio::time::timeout(timeout_dur, async move {
+        let tcp = tokio::net::TcpStream::connect(pinned_addrs)
+            .await
+            .map_err(|e| AppError::BadGateway(format!("Lỗi kết nối HTTP tới thiết bị: {e}")))?;
+        let _ = tcp.set_nodelay(true);
+
+        if is_https {
+            let tls_cfg = shared_tls_config()?;
+            let server_name = ServerName::try_from(sni_host)
+                .map_err(|e| AppError::BadRequest(format!("Tên máy chủ TLS không hợp lệ: {e}")))?;
+            let tls_stream = TlsConnector::from(tls_cfg)
+                .connect(server_name, tcp)
+                .await
+                .map_err(|e| AppError::BadGateway(format!("Lỗi bắt tay TLS tới thiết bị: {e}")))?;
+            let (mut sender, conn) =
+                hyper::client::conn::http1::handshake(TokioIo::new(tls_stream))
+                    .await
+                    .map_err(|e| {
+                        AppError::BadGateway(format!("Lỗi kết nối HTTP/TLS tới thiết bị: {e}"))
+                    })?;
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            sender.send_request(req).await.map_err(|e| {
+                AppError::BadGateway(format!("Lỗi gửi request HTTP tới thiết bị: {e}"))
+            })
+        } else {
+            let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+                .await
+                .map_err(|e| AppError::BadGateway(format!("Lỗi kết nối HTTP tới thiết bị: {e}")))?;
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            sender.send_request(req).await.map_err(|e| {
+                AppError::BadGateway(format!("Lỗi gửi request HTTP tới thiết bị: {e}"))
+            })
+        }
+    })
+    .await
+    .map_err(|_| AppError::BadGateway("Hết thời gian chờ phản hồi từ thiết bị".into()))?
+}
+
+/// Sends an HTTP/HTTPS request via pinned SSRF-validated `SocketAddr`s, following up to 5 HTTP
+/// redirects (`301`/`302`/`303`/`307`/`308`) with DNS + SSRF validation on every hop.
 pub async fn send_http_request_raw(
     method: Method,
     url: &str,
@@ -145,35 +322,43 @@ pub async fn send_http_request_raw(
     timeout_dur: Duration,
     max_body_bytes: usize,
 ) -> Result<HttpRawResponseData, AppError> {
-    let client = shared_https_client()?;
-    let mut current_url = url.to_string();
+    send_http_request_raw_with_policy(
+        method,
+        url,
+        headers,
+        body_bytes,
+        timeout_dur,
+        max_body_bytes,
+        RedirectSsrfPolicy::OutboundService,
+    )
+    .await
+}
+
+pub async fn send_http_request_raw_with_policy(
+    method: Method,
+    url: &str,
+    headers: &[(String, String)],
+    body_bytes: Vec<u8>,
+    timeout_dur: Duration,
+    max_body_bytes: usize,
+    redirect_policy: RedirectSsrfPolicy,
+) -> Result<HttpRawResponseData, AppError> {
+    let (mut current_parsed, mut pinned_addrs) =
+        resolve_target_for_policy(url, redirect_policy, false).await?;
     let mut current_method = method;
     let mut current_body = body_bytes;
     let mut current_headers = headers.to_vec();
 
     for hop in 0..=5 {
-        let mut builder = Request::builder()
-            .method(current_method.clone())
-            .uri(&current_url)
-            .header("user-agent", "SWatch-NVR/1.3")
-            .header("content-length", current_body.len().to_string());
-
-        for (k, v) in &current_headers {
-            let name = HeaderName::from_bytes(k.as_bytes())
-                .map_err(|e| AppError::BadRequest(format!("Header HTTP không hợp lệ '{k}': {e}")))?;
-            let val = HeaderValue::from_str(v)
-                .map_err(|e| AppError::BadRequest(format!("Giá trị Header không hợp lệ: {e}")))?;
-            builder = builder.header(name, val);
-        }
-
-        let req = builder
-            .body(full_body(current_body.clone()))
-            .map_err(|e| AppError::Internal(format!("Lỗi dựng request HTTP: {e}")))?;
-
-        let resp = tokio::time::timeout(timeout_dur, client.request(req))
-            .await
-            .map_err(|_| AppError::BadGateway("Hết thời gian chờ phản hồi từ thiết bị".into()))?
-            .map_err(|e| AppError::BadGateway(format!("Lỗi kết nối HTTP tới thiết bị: {e}")))?;
+        let resp = send_pinned_http1_request(
+            &current_parsed,
+            &pinned_addrs,
+            current_method.clone(),
+            &current_headers,
+            &current_body,
+            timeout_dur,
+        )
+        .await?;
 
         let status = resp.status();
         let resp_headers = resp.headers().clone();
@@ -192,12 +377,18 @@ pub async fn send_http_request_raw(
                 .and_then(|v| v.to_str().ok())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-            && let Ok(base_parsed) = Url::parse(&current_url)
-            && let Ok(next_parsed) = base_parsed.join(loc)
+            && let Ok(next_candidate) = current_parsed.join(loc)
         {
-            if next_parsed.host_str() != base_parsed.host_str() {
+            let (next_parsed, next_addrs) =
+                resolve_target_for_policy(next_candidate.as_str(), redirect_policy, true).await?;
+            if next_parsed.host_str() != current_parsed.host_str()
+                || next_parsed.port_or_known_default() != current_parsed.port_or_known_default()
+                || next_parsed.scheme() != current_parsed.scheme()
+            {
                 current_headers.retain(|(k, _)| {
-                    !k.eq_ignore_ascii_case("authorization") && !k.eq_ignore_ascii_case("x-api-key")
+                    !k.eq_ignore_ascii_case("authorization")
+                        && !k.eq_ignore_ascii_case("x-api-key")
+                        && !k.eq_ignore_ascii_case("cookie")
                 });
             }
             if matches!(
@@ -207,14 +398,17 @@ pub async fn send_http_request_raw(
                 current_method = Method::GET;
                 current_body.clear();
             }
-            current_url = next_parsed.to_string();
+            current_parsed = next_parsed;
+            pinned_addrs = next_addrs;
             continue;
         }
 
-        let raw =
-            tokio::time::timeout(timeout_dur, read_limited_body(resp.into_body(), max_body_bytes))
-                .await
-                .map_err(|_| AppError::BadGateway("Hết thời gian đọc phản hồi từ thiết bị".into()))??;
+        let raw = tokio::time::timeout(
+            timeout_dur,
+            read_limited_body(resp.into_body(), max_body_bytes),
+        )
+        .await
+        .map_err(|_| AppError::BadGateway("Hết thời gian đọc phản hồi từ thiết bị".into()))??;
 
         return Ok(HttpRawResponseData {
             status,
@@ -236,13 +430,33 @@ pub async fn send_http_request(
     body_bytes: Vec<u8>,
     timeout_dur: Duration,
 ) -> Result<HttpResponseData, AppError> {
-    let raw = send_http_request_raw(
+    send_http_request_with_policy(
+        method,
+        url,
+        headers,
+        body_bytes,
+        timeout_dur,
+        RedirectSsrfPolicy::OutboundService,
+    )
+    .await
+}
+
+pub async fn send_http_request_with_policy(
+    method: Method,
+    url: &str,
+    headers: &[(String, String)],
+    body_bytes: Vec<u8>,
+    timeout_dur: Duration,
+    redirect_policy: RedirectSsrfPolicy,
+) -> Result<HttpResponseData, AppError> {
+    let raw = send_http_request_raw_with_policy(
         method,
         url,
         headers,
         body_bytes,
         timeout_dur,
         MAX_RESPONSE_BODY_BYTES,
+        redirect_policy,
     )
     .await?;
     Ok(HttpResponseData {
@@ -260,13 +474,14 @@ pub async fn http_get_bytes_with_auth(
     timeout_dur: Duration,
     max_bytes: usize,
 ) -> Result<Bytes, AppError> {
-    let first = send_http_request_raw(
+    let first = send_http_request_raw_with_policy(
         Method::GET,
         url.as_str(),
         &[],
         Vec::new(),
         timeout_dur,
         max_bytes,
+        RedirectSsrfPolicy::CameraProbe,
     )
     .await?;
 
@@ -293,13 +508,14 @@ pub async fn http_get_bytes_with_auth(
 
         if let Some(hdr) = auth_header {
             let auth_headers = vec![("authorization".to_string(), hdr)];
-            let retry = send_http_request_raw(
+            let retry = send_http_request_raw_with_policy(
                 Method::GET,
                 url.as_str(),
                 &auth_headers,
                 Vec::new(),
                 timeout_dur,
                 max_bytes,
+                RedirectSsrfPolicy::CameraProbe,
             )
             .await?;
             if retry.status.is_success() {
@@ -378,3 +594,108 @@ pub fn build_digest_auth_header(
 
 // Re-use `md-5` crate aliased explicitly to avoid collision
 use md5 as md5_crate;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn redirect_policy_blocks_ssrf_metadata_and_loopback_camera_redirects() {
+        assert!(
+            validate_redirect_target(
+                "http://169.254.169.254/latest/meta-data/",
+                RedirectSsrfPolicy::OutboundService
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            validate_redirect_target(
+                "http://127.0.0.1:8080/api/v1/users",
+                RedirectSsrfPolicy::CameraProbe
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            validate_redirect_target(
+                "http://192.168.1.50:80/onvif/media",
+                RedirectSsrfPolicy::CameraProbe
+            )
+            .await
+            .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn pinned_http_client_strips_sensitive_headers_on_redirect_and_fails_closed_on_dns() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        assert!(
+            send_http_request(
+                Method::GET,
+                "http://nonexistent.invalid/hook",
+                &[],
+                Vec::new(),
+                Duration::from_secs(2),
+            )
+            .await
+            .is_err()
+        );
+
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let target_srv = tokio::spawn(async move {
+            let (mut sock, _) = target_listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let lower = req_text.to_ascii_lowercase();
+            assert!(
+                !lower.contains("cookie:"),
+                "cookie must be stripped: {req_text}"
+            );
+            assert!(
+                !lower.contains("authorization:"),
+                "auth must be stripped: {req_text}"
+            );
+            let body = "ok-final";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let hop0_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hop0_port = hop0_listener.local_addr().unwrap().port();
+        let hop0_srv = tokio::spawn(async move {
+            let (mut sock, _) = hop0_listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/done\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let headers = vec![
+            ("authorization".to_string(), "Bearer secret".to_string()),
+            ("cookie".to_string(), "sid=abc".to_string()),
+        ];
+        let res = send_http_request(
+            Method::GET,
+            &format!("http://127.0.0.1:{hop0_port}/start"),
+            &headers,
+            Vec::new(),
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.status, StatusCode::OK);
+        assert_eq!(res.body, "ok-final");
+        hop0_srv.await.unwrap();
+        target_srv.await.unwrap();
+    }
+}

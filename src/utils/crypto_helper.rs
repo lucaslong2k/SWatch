@@ -3,9 +3,9 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::generic_array::GenericArray;
 use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::Aes256Gcm;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
@@ -29,8 +29,13 @@ static ARGON2_SEMAPHORE: LazyLock<Semaphore> =
     LazyLock::new(|| Semaphore::new(ARGON2_MAX_CONCURRENT));
 
 fn argon2() -> Argon2<'static> {
-    let params = Params::new(ARGON2_MEMORY_KIB, ARGON2_TIME_COST, ARGON2_PARALLELISM, None)
-        .expect("valid argon2 params");
+    let params = Params::new(
+        ARGON2_MEMORY_KIB,
+        ARGON2_TIME_COST,
+        ARGON2_PARALLELISM,
+        None,
+    )
+    .expect("valid argon2 params");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
@@ -61,7 +66,11 @@ pub async fn verify_password(password: &str, hash: &str) -> bool {
     let (password, hash) = (password.to_owned(), hash.to_owned());
     tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash)
-            .map(|parsed| argon2().verify_password(password.as_bytes(), &parsed).is_ok())
+            .map(|parsed| {
+                argon2()
+                    .verify_password(password.as_bytes(), &parsed)
+                    .is_ok()
+            })
             .unwrap_or(false)
     })
     .await
@@ -290,7 +299,10 @@ pub fn mask_secret_fields(val: &serde_json::Value) -> serde_json::Value {
                 if is_secret_field_name(k) {
                     match v {
                         serde_json::Value::String(s) if !s.trim().is_empty() => {
-                            out.insert(k.clone(), serde_json::Value::String(SECRET_MASK.to_string()));
+                            out.insert(
+                                k.clone(),
+                                serde_json::Value::String(SECRET_MASK.to_string()),
+                            );
                         }
                         _ => {
                             out.insert(k.clone(), v.clone());
@@ -342,7 +354,9 @@ fn redact_url_userinfo(input: &str) -> String {
         out.push_str(&rest[..after_scheme]);
         let tail = &rest[after_scheme..];
         let auth_end = tail
-            .find(['/', '?', '#', ' ', '\t', '\r', '\n', '"', '\'', ')', ']', '>'])
+            .find([
+                '/', '?', '#', ' ', '\t', '\r', '\n', '"', '\'', ')', ']', '>',
+            ])
             .unwrap_or(tail.len());
         let authority = &tail[..auth_end];
         if let Some(at_pos) = authority.rfind('@') {
@@ -367,7 +381,12 @@ fn redact_telegram_bot_token(input: &str) -> String {
             .find(['/', '?', ' ', '"', '\'', '\r', '\n'])
             .unwrap_or(tail.len());
         let segment = &tail[..seg_end];
-        if segment.contains(':') && segment.chars().take_while(|c| *c != ':').all(|c| c.is_ascii_digit()) {
+        if segment.contains(':')
+            && segment
+                .chars()
+                .take_while(|c| *c != ':')
+                .all(|c| c.is_ascii_digit())
+        {
             out.push_str(&rest[..after_bot]);
             out.push_str("***");
             rest = &tail[seg_end..];
@@ -463,7 +482,9 @@ mod tests {
         );
         assert!(!redacted_rtsp.contains("SuperSecret!"));
         assert!(!redacted_rtsp.contains("jwt123"));
-        assert!(redacted_rtsp.contains("rtsp://***@192.168.1.50:554/stream1?token=***&stream=main"));
+        assert!(
+            redacted_rtsp.contains("rtsp://***@192.168.1.50:554/stream1?token=***&stream=main")
+        );
 
         let redacted_tg = redact_url_credentials(
             "POST https://api.telegram.org/bot123456:SECRET_BOT_TOKEN/sendPhoto?api_key=swk_abc",

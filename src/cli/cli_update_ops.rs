@@ -99,7 +99,11 @@ pub fn run_update_status_command(data_dir: &Path, json_output: bool) -> Result<S
             |ms| format!("{ms} (ms epoch)")
         ),
         last_error.as_deref().unwrap_or("không"),
-        if can_rollback { "có (.prev)" } else { "không" }
+        if can_rollback {
+            "có (.prev)"
+        } else {
+            "không"
+        }
     ))
 }
 
@@ -130,7 +134,9 @@ pub async fn run_update_apply_or_check_command(
         let st = d["status"].as_str().unwrap_or("Idle");
         let latest = d["latest_version"].as_str();
         return Ok(match latest {
-            Some(v) => format!("Trạng thái cập nhật: {st} (hiện tại v{CURRENT_VERSION}, mới nhất v{v})\n"),
+            Some(v) => {
+                format!("Trạng thái cập nhật: {st} (hiện tại v{CURRENT_VERSION}, mới nhất v{v})\n")
+            }
             None => format!("Trạng thái cập nhật: {st} (hiện tại v{CURRENT_VERSION})\n"),
         });
     }
@@ -167,7 +173,9 @@ pub async fn run_update_apply_staged_command(
                     "elapsed_ms": elapsed_ms,
                 }))?
             } else {
-                format!("Đã áp dụng và xác minh thành công SWatch v{target_version} ({elapsed_ms} ms).\n")
+                format!(
+                    "Đã áp dụng và xác minh thành công SWatch v{target_version} ({elapsed_ms} ms).\n"
+                )
             };
             Ok(CliOutput::ok(text))
         }
@@ -216,9 +224,8 @@ pub fn run_update_schedule_show_command(
     json_output: bool,
 ) -> Result<String, AppError> {
     let pool = open_readonly_pool(data_dir)?;
-    let (cfg, last_checked_ms) = pool.read(|conn| {
-        Ok((read_schedule_config(conn)?, read_last_checked_at_ms(conn)?))
-    })?;
+    let (cfg, last_checked_ms) =
+        pool.read(|conn| Ok((read_schedule_config(conn)?, read_last_checked_at_ms(conn)?)))?;
     let scheduler = UpdateScheduler::with_jitter(0);
     let next_check_at_ms = if cfg.policy == "disabled" {
         None

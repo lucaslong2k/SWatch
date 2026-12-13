@@ -10,7 +10,9 @@ use crate::utils::path_validator::canonical_comparable_key;
 use super::cli_readonly_db::open_readonly_pool_optional;
 use super::uninstall_data_groups::{DataGroups, collect_data_groups};
 use super::uninstall_paths::UninstallPaths;
-use super::uninstall_video_rules::{is_safe_cleanup_root, is_swatch_video_rel_path, is_video_extension};
+use super::uninstall_video_rules::{
+    is_safe_cleanup_root, is_swatch_video_rel_path, is_video_extension,
+};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct UninstallVideoSummary {
@@ -106,7 +108,9 @@ fn scan_swatch_videos(
         })
 }
 
-pub fn inspect_uninstall_volumes(paths: &UninstallPaths) -> (UninstallVideoSummary, Vec<VolumeInventory>) {
+pub fn inspect_uninstall_volumes(
+    paths: &UninstallPaths,
+) -> (UninstallVideoSummary, Vec<VolumeInventory>) {
     let data_dir = paths.data_dir();
     let mut summary = UninstallVideoSummary::default();
     let mut seen_vols: HashSet<String> = HashSet::new();

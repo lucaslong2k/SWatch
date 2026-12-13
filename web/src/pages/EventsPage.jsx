@@ -45,11 +45,24 @@ export function EventsPage() {
   const [labelFilter, setLabelFilter] = useState('');
   const [sevFilter, setSevFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [retryingId, setRetryingId] = useState(null);
   const [inspectEvent, setInspectEvent] = useState(null);
+  const [inspectImgFailed, setInspectImgFailed] = useState(false);
+
+  useEffect(() => {
+    if (!inspectEvent) return undefined;
+    setInspectImgFailed(false);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setInspectEvent(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inspectEvent]);
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const qs = new URLSearchParams();
       if (cameraFilter) qs.set('camera_id', cameraFilter);
@@ -65,6 +78,7 @@ export function EventsPage() {
       setEvents(evRes?.items || []);
       setCameras(camRes?.items || camRes || []);
     } catch (err) {
+      setLoadError(err.message);
       pushToast(err.message, 'error');
     } finally {
       setLoading(false);
@@ -229,6 +243,22 @@ export function EventsPage() {
         </div>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t('retryBtn')}
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div class="p-8 text-center text-sm text-slate-500">{t('loadingLabel')}</div>
       ) : events.length === 0 ? (
@@ -337,27 +367,47 @@ export function EventsPage() {
       )}
 
       {inspectEvent && (
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-          <div class="w-full max-w-3xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] p-4 shadow-xl space-y-3">
+        <div
+          class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          onClick={() => setInspectEvent(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="event-inspect-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            class="w-full max-w-3xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] p-4 shadow-xl space-y-3"
+          >
             <div class="flex items-center justify-between gap-2">
-              <div class="font-bold text-sm text-slate-900 dark:text-white truncate">
+              <div
+                id="event-inspect-modal-title"
+                class="font-bold text-sm text-slate-900 dark:text-white truncate"
+              >
                 {t('eventDetailModalTitle')} — {inspectEvent.label}
               </div>
               <button
                 type="button"
                 onClick={() => setInspectEvent(null)}
-                class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
+                aria-label={t('close')}
+                class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 <X class="w-4 h-4" />
               </button>
             </div>
 
             <div class="relative w-full overflow-hidden rounded-xl bg-black">
-              <img
-                src={`/api/v1/events/${inspectEvent.id}/thumbnail.jpg`}
-                alt={inspectEvent.label}
-                class="w-full h-auto block"
-              />
+              {inspectImgFailed ? (
+                <div class="py-12 px-4 text-center text-xs text-slate-400">
+                  {t('thumbnailUnavailable')}
+                </div>
+              ) : (
+                <img
+                  src={`/api/v1/events/${inspectEvent.id}/thumbnail.jpg`}
+                  alt={inspectEvent.label}
+                  onError={() => setInspectImgFailed(true)}
+                  class="w-full h-auto block"
+                />
+              )}
               {inspectBoxes.length > 0 && (
                 <svg
                   viewBox="0 0 1000 1000"

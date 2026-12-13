@@ -35,9 +35,8 @@ pub struct TelegramNotifier {
 
 impl TelegramNotifier {
     pub fn from_config_json(val: &Value) -> Result<Self, AppError> {
-        let cfg: TelegramChannelConfig = serde_json::from_value(val.clone()).map_err(|e| {
-            AppError::BadRequest(format!("Cấu hình Telegram không hợp lệ: {e}"))
-        })?;
+        let cfg: TelegramChannelConfig = serde_json::from_value(val.clone())
+            .map_err(|e| AppError::BadRequest(format!("Cấu hình Telegram không hợp lệ: {e}")))?;
         if cfg.bot_token.trim().is_empty() || cfg.chat_id.trim().is_empty() {
             return Err(AppError::BadRequest(
                 "Kênh Telegram yêu cầu đầy đủ bot_token và chat_id".into(),
@@ -71,7 +70,10 @@ impl TelegramNotifier {
                 escape_html_caption(&alert.message),
             )
         } else {
-            format!("{}\n[{}]\n{}", alert.title, alert.camera_name, alert.message)
+            format!(
+                "{}\n[{}]\n{}",
+                alert.title, alert.camera_name, alert.message
+            )
         };
         (parse_mode, caption)
     }
@@ -160,11 +162,7 @@ impl TelegramNotifier {
     }
 }
 
-fn check_telegram_response(
-    op: &str,
-    status: http::StatusCode,
-    body: &str,
-) -> Result<(), AppError> {
+fn check_telegram_response(op: &str, status: http::StatusCode, body: &str) -> Result<(), AppError> {
     if !status.is_success() {
         return Err(AppError::BadGateway(format!(
             "Telegram {op} thất bại [HTTP {}]: {}",
@@ -179,7 +177,9 @@ fn check_telegram_response(
             .get("description")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown error");
-        return Err(AppError::BadGateway(format!("Telegram {op} từ chối: {desc}")));
+        return Err(AppError::BadGateway(format!(
+            "Telegram {op} từ chối: {desc}"
+        )));
     }
     Ok(())
 }

@@ -276,7 +276,11 @@ async fn ffmpeg_fallback_demuxer_parses_fmp4_pipe_boxes_into_media_packets() {
         .count();
     assert_eq!(video_cnt, 100);
     assert!(audio_cnt > 0);
-    assert!(packets.iter().any(|p| p.track == PacketTrack::Video && p.is_keyframe));
+    assert!(
+        packets
+            .iter()
+            .any(|p| p.track == PacketTrack::Video && p.is_keyframe)
+    );
     assert!(packets.iter().all(|p| p.session_epoch == 42));
     state.writer.shutdown().await;
 }
@@ -298,12 +302,28 @@ fn bitstream_motion_detector_warms_up_triggers_on_three_spikes_and_respects_cool
     };
 
     for i in 0..12 {
-        assert!(detector.observe_packet(7, &make_pkt(400, false), 1_000 + i * 40).is_none());
+        assert!(
+            detector
+                .observe_packet(7, &make_pkt(400, false), 1_000 + i * 40)
+                .is_none()
+        );
     }
-    assert!(detector.observe_packet(7, &make_pkt(25_000, true), 2_000).is_none());
+    assert!(
+        detector
+            .observe_packet(7, &make_pkt(25_000, true), 2_000)
+            .is_none()
+    );
 
-    assert!(detector.observe_packet(7, &make_pkt(4_500, false), 2_040).is_none());
-    assert!(detector.observe_packet(7, &make_pkt(4_600, false), 2_080).is_none());
+    assert!(
+        detector
+            .observe_packet(7, &make_pkt(4_500, false), 2_040)
+            .is_none()
+    );
+    assert!(
+        detector
+            .observe_packet(7, &make_pkt(4_600, false), 2_080)
+            .is_none()
+    );
     assert!(!detector.has_recent_activity(7, 5_000, 2_080));
 
     let conf = detector
@@ -320,15 +340,28 @@ fn bitstream_motion_detector_warms_up_triggers_on_three_spikes_and_respects_cool
         );
     }
 
-    assert!(detector.observe_packet(7, &make_pkt(5_000, false), 18_000).is_none());
-    assert!(detector.observe_packet(7, &make_pkt(5_000, false), 18_040).is_none());
-    assert!(detector.observe_packet(7, &make_pkt(5_000, false), 18_080).is_some());
+    assert!(
+        detector
+            .observe_packet(7, &make_pkt(5_000, false), 18_000)
+            .is_none()
+    );
+    assert!(
+        detector
+            .observe_packet(7, &make_pkt(5_000, false), 18_040)
+            .is_none()
+    );
+    assert!(
+        detector
+            .observe_packet(7, &make_pkt(5_000, false), 18_080)
+            .is_some()
+    );
 }
 
 #[tokio::test]
 async fn standard_mp4_export_bounded_clip_wav_fallback_and_live_mse_gate_work() {
     let (dir, state, app, jwt) = setup_app().await;
-    let (cam_id, from_ms, to_ms, _seg_path) = write_synthetic_g711_segment(&state, dir.path()).await;
+    let (cam_id, from_ms, to_ms, _seg_path) =
+        write_synthetic_g711_segment(&state, dir.path()).await;
 
     let resp_mp4 = app
         .clone()
@@ -381,7 +414,10 @@ async fn standard_mp4_export_bounded_clip_wav_fallback_and_live_mse_gate_work() 
     let bounded = splice_clip_bytes_bounded(&state, cam_id, from_ms, to_ms, 12 * 1024 * 1024)
         .await
         .expect("bounded standard mp4 clip");
-    assert_eq!(parse_top_level_fourccs(&bounded), vec!["ftyp", "moov", "mdat"]);
+    assert_eq!(
+        parse_top_level_fourccs(&bounded),
+        vec!["ftyp", "moov", "mdat"]
+    );
 
     let resp_wav = app
         .clone()
@@ -475,7 +511,9 @@ async fn standard_mp4_export_bounded_clip_wav_fallback_and_live_mse_gate_work() 
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/streams/{cam_id}/live.mp4?stream=main&mse=1"))
+                .uri(format!(
+                    "/api/v1/streams/{cam_id}/live.mp4?stream=main&mse=1"
+                ))
                 .header("authorization", format!("Bearer {jwt}"))
                 .body(Body::empty())
                 .unwrap(),
@@ -560,7 +598,8 @@ async fn direct_rtsp_onvif_backchannel_transmits_rtp_and_detects_551_unsupported
                         );
                         sock.write_all(resp.as_bytes()).await.unwrap();
                     } else if req.starts_with("PLAY ") {
-                        let resp = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: SW12345\r\n\r\n");
+                        let resp =
+                            format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: SW12345\r\n\r\n");
                         sock.write_all(resp.as_bytes()).await.unwrap();
                     } else if req.starts_with("TEARDOWN ") {
                         td_c.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -580,7 +619,10 @@ async fn direct_rtsp_onvif_backchannel_transmits_rtp_and_detects_551_unsupported
             .await
             .expect("connect mock ONVIF backchannel");
     assert_eq!(client.codec_name(), "pcmu");
-    client.send_g711_audio(&[0xFFu8; 320]).await.expect("send 2 G.711 RTP frames");
+    client
+        .send_g711_audio(&[0xFFu8; 320])
+        .await
+        .expect("send 2 G.711 RTP frames");
     client.teardown().await;
     srv.await.unwrap();
     assert_eq!(*received_rtp_frames.lock().unwrap(), 2);
@@ -597,10 +639,11 @@ async fn direct_rtsp_onvif_backchannel_transmits_rtp_and_detects_551_unsupported
                 .await;
         }
     });
-    let err = RtspOnvifBackchannelClient::connect(&format!("rtsp://127.0.0.1:{port2}/main"), "", "")
-        .await
-        .err()
-        .expect("551 must return Unsupported error");
+    let err =
+        RtspOnvifBackchannelClient::connect(&format!("rtsp://127.0.0.1:{port2}/main"), "", "")
+            .await
+            .err()
+            .expect("551 must return Unsupported error");
     assert!(matches!(err, BackchannelError::Unsupported(_)));
 }
 
@@ -670,7 +713,11 @@ fn cli_uninstall_keep_db_flag_and_single_command_runner_invariant_hold() {
     let data_dir = sandbox.path().join("data");
     fs::create_dir_all(data_dir.join("recordings")).unwrap();
     fs::write(data_dir.join("swatch.db"), b"sqlite-placeholder").unwrap();
-    fs::write(data_dir.join("recordings").join("clip.mp4"), b"mp4-placeholder").unwrap();
+    fs::write(
+        data_dir.join("recordings").join("clip.mp4"),
+        b"mp4-placeholder",
+    )
+    .unwrap();
 
     let mut manifest = InstallManifest::new("test", 8080, &data_dir);
     manifest.paths = ManifestPaths {
@@ -715,7 +762,10 @@ fn cli_uninstall_keep_db_flag_and_single_command_runner_invariant_hold() {
 
 #[tokio::test]
 async fn standard_mp4_real_h264_g711_decodes_cleanly_in_ffmpeg() {
-    let Ok(check) = std::process::Command::new("ffmpeg").arg("-version").output() else {
+    let Ok(check) = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+    else {
         return;
     };
     if !check.status.success() {
@@ -730,9 +780,7 @@ async fn standard_mp4_real_h264_g711_decodes_cleanly_in_ffmpeg() {
     let has_lavfi = std::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-formats"])
         .output()
-        .is_ok_and(|o| {
-            o.status.success() && String::from_utf8_lossy(&o.stdout).contains("lavfi")
-        });
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("lavfi"));
     if !has_x264 || !has_lavfi {
         return;
     }
@@ -847,7 +895,10 @@ async fn standard_mp4_real_h264_g711_decodes_cleanly_in_ffmpeg() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let out_bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(parse_top_level_fourccs(&out_bytes), vec!["ftyp", "moov", "mdat"]);
+    assert_eq!(
+        parse_top_level_fourccs(&out_bytes),
+        vec!["ftyp", "moov", "mdat"]
+    );
 
     let out_mp4 = dir.path().join("exported_standard.mp4");
     fs::write(&out_mp4, &out_bytes).unwrap();

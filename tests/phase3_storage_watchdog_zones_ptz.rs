@@ -65,7 +65,11 @@ async fn send_json(
     } else {
         Body::empty()
     };
-    let resp = app.clone().oneshot(builder.body(req_body).unwrap()).await.unwrap();
+    let resp = app
+        .clone()
+        .oneshot(builder.body(req_body).unwrap())
+        .await
+        .unwrap();
     let status = resp.status();
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     let parsed = serde_json::from_slice(&bytes).unwrap_or(json!({}));
@@ -261,10 +265,26 @@ async fn multidisk_meta_unmount_2tier_prune_and_event_pin_parity() {
     let (has_old_ev, has_pinned_ev, has_old_audit, has_fresh_audit): (i64, i64, i64, i64) = state
         .pool
         .read(|c| {
-            let oe: i64 = c.query_row("SELECT COUNT(*) FROM events WHERE event_uuid = 'ev-exp-unpinned'", [], |r| r.get(0))?;
-            let pe: i64 = c.query_row("SELECT COUNT(*) FROM events WHERE event_uuid = 'ev-exp-pinned'", [], |r| r.get(0))?;
-            let oa: i64 = c.query_row("SELECT COUNT(*) FROM audit_logs WHERE action = 'old_login'", [], |r| r.get(0))?;
-            let fa: i64 = c.query_row("SELECT COUNT(*) FROM audit_logs WHERE action = 'fresh_login'", [], |r| r.get(0))?;
+            let oe: i64 = c.query_row(
+                "SELECT COUNT(*) FROM events WHERE event_uuid = 'ev-exp-unpinned'",
+                [],
+                |r| r.get(0),
+            )?;
+            let pe: i64 = c.query_row(
+                "SELECT COUNT(*) FROM events WHERE event_uuid = 'ev-exp-pinned'",
+                [],
+                |r| r.get(0),
+            )?;
+            let oa: i64 = c.query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'old_login'",
+                [],
+                |r| r.get(0),
+            )?;
+            let fa: i64 = c.query_row(
+                "SELECT COUNT(*) FROM audit_logs WHERE action = 'fresh_login'",
+                [],
+                |r| r.get(0),
+            )?;
             Ok((oe, pe, oa, fa))
         })
         .unwrap();
@@ -353,14 +373,25 @@ async fn hardware_watchdog_sysfs_smart_parser_and_command_runner() {
         "table": [{ "id": 5, "raw": { "value": 4 } }]
       }
     }"#;
-    let smart = parse_smartctl_json("/dev/sda", vec!["/mnt/hdd".into()], Some(0), bad_json, "", 1);
+    let smart = parse_smartctl_json(
+        "/dev/sda",
+        vec!["/mnt/hdd".into()],
+        Some(0),
+        bad_json,
+        "",
+        1,
+    );
     assert_eq!(smart.status, "warning");
     assert_eq!(smart.temp_c, Some(59));
     assert_eq!(smart.reallocated_sectors, Some(4));
 
     assert!(validate_block_device_path("/dev/nvme0n1").is_ok());
     assert!(validate_block_device_path("/dev/../etc/passwd").is_err());
-    assert!(run_command_safe("/bin/sh", &["-c", "echo hi"], Duration::from_secs(2)).await.is_err());
+    assert!(
+        run_command_safe("/bin/sh", &["-c", "echo hi"], Duration::from_secs(2))
+            .await
+            .is_err()
+    );
 
     // 4. Emergency Battery Flush & Health API endpoints
     let (_dir, state, app, admin_jwt) = setup_test_app().await;
@@ -375,12 +406,19 @@ async fn hardware_watchdog_sysfs_smart_parser_and_command_runner() {
         swatch::events::system_event::SystemEvent::EmergencyBatteryFlushTriggered { .. }
     ));
 
-    let (hw_st, hw_body) = send_json(&app, "GET", "/api/v1/health/hardware", &admin_jwt, None).await;
+    let (hw_st, hw_body) =
+        send_json(&app, "GET", "/api/v1/health/hardware", &admin_jwt, None).await;
     assert_eq!(hw_st, StatusCode::OK);
     assert!(hw_body["data"]["emergency_flushed_at_ms"].is_i64());
 
-    let (hist_st, _hist_body) =
-        send_json(&app, "GET", "/api/v1/health/history?hours=24", &admin_jwt, None).await;
+    let (hist_st, _hist_body) = send_json(
+        &app,
+        "GET",
+        "/api/v1/health/history?hours=24",
+        &admin_jwt,
+        None,
+    )
+    .await;
     assert_eq!(hist_st, StatusCode::OK);
     state.writer.shutdown().await;
 }
@@ -404,7 +442,11 @@ async fn pure_rust_zones_privacy_masks_and_luma_motion_detector() {
 
     // Polygon validation (<3 points fails 400)
     assert!(validate_normalized_polygon(&[[0.1, 0.1], [0.5, 0.5]]).is_err());
-    assert!(point_in_polygon(0.5, 0.5, &[[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]));
+    assert!(point_in_polygon(
+        0.5,
+        0.5,
+        &[[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+    ));
 
     let (bad_st, _) = send_json(
         &app,
@@ -534,7 +576,12 @@ async fn alert_mode_snooze_and_onvif_ptz_with_rbac() {
     .await;
     assert_eq!(sn_st, StatusCode::OK);
     assert_eq!(sn_body["data"]["is_snoozed"], true);
-    assert!(should_suppress_external_alert("away", sn_body["data"]["alerts_snoozed_until_ms"].as_i64().unwrap(), "motion", unix_now_ms()));
+    assert!(should_suppress_external_alert(
+        "away",
+        sn_body["data"]["alerts_snoozed_until_ms"].as_i64().unwrap(),
+        "motion",
+        unix_now_ms()
+    ));
 
     let (cn_st, cn_body) = send_json(
         &app,

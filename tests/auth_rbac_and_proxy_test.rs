@@ -16,10 +16,10 @@ use swatch::config::hardware_profile::HardwareProfile;
 use swatch::db::db_batch_writer::DbBatchWriter;
 use swatch::db::sqlite_pool::SqlitePool;
 use swatch::middlewares::rate_limiter::RateLimiter;
-use swatch::middlewares::trusted_proxy_extractor::{
-    parse_trusted_proxies, resolve_client_context,
+use swatch::middlewares::trusted_proxy_extractor::{parse_trusted_proxies, resolve_client_context};
+use swatch::utils::crypto_helper::{
+    decrypt_secret, encrypt_secret, hash_password, verify_password,
 };
-use swatch::utils::crypto_helper::{decrypt_secret, encrypt_secret, hash_password, verify_password};
 
 #[tokio::test]
 async fn crypto_and_trusted_proxy_rate_limiter_work() {
@@ -34,7 +34,10 @@ async fn crypto_and_trusted_proxy_rate_limiter_work() {
 
     let proxies = parse_trusted_proxies(&["127.0.0.1/32".into(), "100.64.0.0/10".into()]);
     let mut headers = HeaderMap::new();
-    headers.insert("x-forwarded-for", "203.0.113.42, 100.64.1.5".parse().unwrap());
+    headers.insert(
+        "x-forwarded-for",
+        "203.0.113.42, 100.64.1.5".parse().unwrap(),
+    );
     headers.insert("x-forwarded-proto", "https".parse().unwrap());
 
     // Trusted proxy resolves real client IP
@@ -43,8 +46,11 @@ async fn crypto_and_trusted_proxy_rate_limiter_work() {
     assert_eq!(ctx_trusted.proto, "https");
 
     // Untrusted peer cannot spoof X-Forwarded-For
-    let ctx_untrusted =
-        resolve_client_context(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)), &headers, &proxies);
+    let ctx_untrusted = resolve_client_context(
+        IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)),
+        &headers,
+        &proxies,
+    );
     assert_eq!(ctx_untrusted.client_ip, "198.51.100.9");
     assert_eq!(ctx_untrusted.proto, "http");
 
@@ -164,7 +170,10 @@ async fn per_camera_rbac_api_key_and_cli_rescue_work() {
             .to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(perm_req).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(perm_req).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // 3. Viewer logs in -> allowed on cam1, 403 Forbidden on cam2
     let v_login_req = Request::builder()
@@ -189,7 +198,10 @@ async fn per_camera_rbac_api_key_and_cli_rescue_work() {
         .header("authorization", format!("Bearer {viewer_token}"))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(ok_cam1).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(ok_cam1).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     let deny_cam2 = Request::builder()
         .uri(format!("/api/v1/cameras/{cam2_id}"))
@@ -264,7 +276,9 @@ async fn per_camera_rbac_api_key_and_cli_rescue_work() {
     assert_eq!(ov_json["data"]["api_version"], "v1");
 
     let tl_alias_req = Request::builder()
-        .uri(format!("/api/v1/recordings/{cam1_id}/timeline?from_ms=1000&to_ms=2000"))
+        .uri(format!(
+            "/api/v1/recordings/{cam1_id}/timeline?from_ms=1000&to_ms=2000"
+        ))
         .header("authorization", format!("Bearer {viewer_token}"))
         .body(Body::empty())
         .unwrap();
@@ -280,7 +294,10 @@ async fn per_camera_rbac_api_key_and_cli_rescue_work() {
             json!({"current_password":"WrongOldPass","new_password":"NewGuardPass!99"}).to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(wrong_chg).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        app.clone().oneshot(wrong_chg).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
 
     let ok_chg = Request::builder()
         .method("POST")
@@ -288,7 +305,8 @@ async fn per_camera_rbac_api_key_and_cli_rescue_work() {
         .header("authorization", format!("Bearer {viewer_token}"))
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({"current_password":"GuardPass!123","new_password":"NewGuardPass!99"}).to_string(),
+            json!({"current_password":"GuardPass!123","new_password":"NewGuardPass!99"})
+                .to_string(),
         ))
         .unwrap();
     let chg_resp = app.clone().oneshot(ok_chg).await.unwrap();
@@ -302,7 +320,10 @@ async fn per_camera_rbac_api_key_and_cli_rescue_work() {
             json!({"username":"guard1","password":"NewGuardPass!99"}).to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(new_login_req).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(new_login_req).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     writer.shutdown().await;
 

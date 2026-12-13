@@ -27,9 +27,9 @@ use swatch::modules::system::updater_service::{
     MANIFEST_SCHEMA_V2, PRE_UPDATE_DB_BACKUP, RELEASE_CHANNEL_STABLE, REQUIRED_ARCH_KEYS,
     SignedAsset, UPDATE_PENDING_MARKER, UpdateApplyOptions, UpdateManifestV2,
     apply_pending_update_with_options, apply_trigger_path, check_for_updates_with_options,
-    classify_version_bump, complete_post_update_verification, compute_sha256_hex,
-    current_arch_key, detect_runtime_environment_with, get_update_status,
-    map_update_permission_error, release_binary_filename,
+    classify_version_bump, complete_post_update_verification, compute_sha256_hex, current_arch_key,
+    detect_runtime_environment_with, get_update_status, map_update_permission_error,
+    release_binary_filename,
 };
 use swatch::utils::api_response::AppError;
 use swatch::utils::crypto_helper::create_jwt;
@@ -54,7 +54,8 @@ fn setup_test_pubkey() {
 }
 
 fn make_fake_binary(version: &str) -> Vec<u8> {
-    let mut bytes = format!("#!/bin/sh\necho '{{\"product_version\":\"{version}\"}}'\n#").into_bytes();
+    let mut bytes =
+        format!("#!/bin/sh\necho '{{\"product_version\":\"{version}\"}}'\n#").into_bytes();
     bytes.resize((MIN_DOWNLOAD_BYTES as usize) + 32, b'X');
     bytes
 }
@@ -90,7 +91,8 @@ fn make_signed_manifest(version: &str, base_url: &str, bin_bytes: &[u8]) -> Upda
         min_compatible_schema_version: 3,
         assets: &borrowed,
     });
-    let manifest_sig_ed25519 = sign_ed25519_hex(TEST_SEED_HEX, manifest_payload.as_bytes()).unwrap();
+    let manifest_sig_ed25519 =
+        sign_ed25519_hex(TEST_SEED_HEX, manifest_payload.as_bytes()).unwrap();
     UpdateManifestV2 {
         manifest_schema: MANIFEST_SCHEMA_V2,
         version: version.to_string(),
@@ -161,7 +163,11 @@ async fn spawn_signed_release_mock(
                     } else if path == apath {
                         ("HTTP/1.1 200 OK", "application/octet-stream", bin)
                     } else {
-                        ("HTTP/1.1 404 Not Found", "text/plain", b"not found".to_vec())
+                        (
+                            "HTTP/1.1 404 Not Found",
+                            "text/plain",
+                            b"not found".to_vec(),
+                        )
                     };
 
                 let hdr = format!(
@@ -254,7 +260,9 @@ async fn updater_signed_auto_apply_notify_disabled_and_rbac_work() {
     let maj_status = check_for_updates_with_options(
         &state,
         UpdateApplyOptions {
-            manifest_url_override: Some(format!("http://127.0.0.1:{maj_port}/latest-manifest.json")),
+            manifest_url_override: Some(format!(
+                "http://127.0.0.1:{maj_port}/latest-manifest.json"
+            )),
             target_bin_override: None,
             restart_process: false,
             respect_apply_gate: true,
@@ -271,7 +279,9 @@ async fn updater_signed_auto_apply_notify_disabled_and_rbac_work() {
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(ev, SystemEvent::UpdateStatusChanged { state, .. } if state == "awaiting_confirmation"));
+    assert!(
+        matches!(ev, SystemEvent::UpdateStatusChanged { state, .. } if state == "awaiting_confirmation")
+    );
     maj_srv.abort();
 
     let put_notify = app
@@ -283,7 +293,8 @@ async fn updater_signed_auto_apply_notify_disabled_and_rbac_work() {
                 .header("authorization", format!("Bearer {admin_jwt}"))
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    json!({ "policy": "notify_only", "check_times": ["01:00", "13:00"] }).to_string(),
+                    json!({ "policy": "notify_only", "check_times": ["01:00", "13:00"] })
+                        .to_string(),
                 ))
                 .unwrap(),
         )
@@ -397,7 +408,10 @@ async fn updater_signed_auto_apply_notify_disabled_and_rbac_work() {
     let parsed: Value = serde_json::from_slice(&body_bytes).unwrap();
     assert_eq!(parsed["data"]["current_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(parsed["data"]["policy"], "notify_only");
-    assert_eq!(parsed["data"]["check_times_local"], json!(["01:00", "13:00"]));
+    assert_eq!(
+        parsed["data"]["check_times_local"],
+        json!(["01:00", "13:00"])
+    );
 
     let put_dis = app
         .clone()
@@ -448,8 +462,8 @@ fn updater_cli_update_command_and_flags_parse_cleanly() {
     let c2 = parse_cli_args_with_tty(&["swatch".into(), "update".into()], true).unwrap();
     assert_eq!(c2, CliCommand::UpdateStatus);
 
-    let c2b = parse_cli_args_with_tty(&["swatch".into(), "update".into(), "check".into()], true)
-        .unwrap();
+    let c2b =
+        parse_cli_args_with_tty(&["swatch".into(), "update".into(), "check".into()], true).unwrap();
     assert_eq!(c2b, CliCommand::UpdateCheck);
 
     let c3 = parse_cli_args_with_tty(
@@ -525,11 +539,7 @@ async fn port_conflict_fallback_hops_to_free_port_and_honors_strict_port() {
     assert!(fallback_port_candidates(occupied_port).contains(&actual_port));
     assert_eq!(listener.local_addr().unwrap().port(), actual_port);
 
-    let persisted_port = state
-        .pool
-        .read(read_system_settings)
-        .unwrap()
-        .server_port as u16;
+    let persisted_port = state.pool.read(read_system_settings).unwrap().server_port as u16;
     assert_eq!(persisted_port, actual_port);
 
     drop(listener);

@@ -70,7 +70,10 @@ impl S3SignerConfig {
             let uri = if clean_key.is_empty() {
                 format!("{base_path}/{encoded_bucket}")
             } else {
-                format!("{base_path}/{encoded_bucket}/{}", aws_uri_encode(clean_key, false))
+                format!(
+                    "{base_path}/{encoded_bucket}/{}",
+                    aws_uri_encode(clean_key, false)
+                )
             };
             (auth, uri)
         } else {
@@ -270,7 +273,14 @@ pub async fn send_s3_request(
     payload_bytes: &[u8],
     timeout_secs: u64,
 ) -> Result<(StatusCode, HeaderMap, Vec<u8>), AppError> {
-    let req = sign_s3_request(cfg, &method, object_key, query, extra_headers, payload_bytes)?;
+    let req = sign_s3_request(
+        cfg,
+        &method,
+        object_key,
+        query,
+        extra_headers,
+        payload_bytes,
+    )?;
     let client = shared_s3_client()?;
     let resp = tokio::time::timeout(Duration::from_secs(timeout_secs), client.request(req))
         .await
@@ -281,12 +291,13 @@ pub async fn send_s3_request(
 
     let status = resp.status();
     let headers = resp.headers().clone();
-    let collected = tokio::time::timeout(Duration::from_secs(timeout_secs), resp.into_body().collect())
-        .await
-        .map_err(|_| {
-            AppError::BadGateway("Hết thời gian đọc phản hồi từ Cloud Storage".into())
-        })?
-        .map_err(|e| AppError::BadGateway(format!("Lỗi đọc phản hồi Cloud Storage: {e}")))?;
+    let collected = tokio::time::timeout(
+        Duration::from_secs(timeout_secs),
+        resp.into_body().collect(),
+    )
+    .await
+    .map_err(|_| AppError::BadGateway("Hết thời gian đọc phản hồi từ Cloud Storage".into()))?
+    .map_err(|e| AppError::BadGateway(format!("Lỗi đọc phản hồi Cloud Storage: {e}")))?;
     Ok((status, headers, collected.to_bytes().to_vec()))
 }
 
@@ -333,7 +344,10 @@ mod tests {
             secret_access_key: "SECRETEXAMPLEKEY".into(),
             force_path_style: true,
         };
-        assert_eq!(cfg.object_key("1/2026-11-28/ev.mp4"), "swatch/1/2026-11-28/ev.mp4");
+        assert_eq!(
+            cfg.object_key("1/2026-11-28/ev.mp4"),
+            "swatch/1/2026-11-28/ev.mp4"
+        );
         assert_eq!(
             cfg.object_key("swatch/1/2026-11-28/ev.mp4"),
             "swatch/1/2026-11-28/ev.mp4"
@@ -351,9 +365,16 @@ mod tests {
         .unwrap();
 
         assert_eq!(req.headers().get("x-amz-date").unwrap(), "20241123T070758Z");
-        let auth = req.headers().get("authorization").unwrap().to_str().unwrap();
+        let auth = req
+            .headers()
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap();
         assert!(
-            auth.starts_with("AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20241123/auto/s3/aws4_request,")
+            auth.starts_with(
+                "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20241123/auto/s3/aws4_request,"
+            )
         );
         assert!(auth.contains("SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date,"));
         assert_eq!(auth.split("Signature=").nth(1).unwrap().len(), 64);

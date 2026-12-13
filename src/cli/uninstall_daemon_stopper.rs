@@ -9,7 +9,11 @@ use super::install_service_unit_writer::{
 use super::lifecycle_systemctl::SystemctlControl;
 
 const GRACE_PERIOD: Duration = Duration::from_millis(600);
-const UNIT_NAMES: [&str; 3] = [APPLY_PATH_UNIT_NAME, APPLY_SERVICE_UNIT_NAME, SERVICE_UNIT_NAME];
+const UNIT_NAMES: [&str; 3] = [
+    APPLY_PATH_UNIT_NAME,
+    APPLY_SERVICE_UNIT_NAME,
+    SERVICE_UNIT_NAME,
+];
 
 fn lingering_daemon_pids(data_dir: &Path) -> Vec<i32> {
     let self_pid = std::process::id();
@@ -36,7 +40,11 @@ fn lingering_daemon_pids(data_dir: &Path) -> Vec<i32> {
                 && args
                     .iter()
                     .any(|a| *a == data_dir_str || a == DEFAULT_SYSTEM_DATA_DIR);
-            if is_daemon { i32::try_from(pid).ok() } else { None }
+            if is_daemon {
+                i32::try_from(pid).ok()
+            } else {
+                None
+            }
         })
         .collect()
 }

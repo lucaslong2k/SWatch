@@ -486,11 +486,7 @@ async fn record_stream_validation_onvif_toggle_and_pullpoint_diagnostic_work() {
         });
         (Some(port), unsub, Some(h))
     } else {
-        (
-            None,
-            Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            None,
-        )
+        (None, Arc::new(std::sync::atomic::AtomicUsize::new(0)), None)
     };
 
     let events_xaddr = mock_port
@@ -535,11 +531,7 @@ async fn record_stream_validation_onvif_toggle_and_pullpoint_diagnostic_work() {
     assert_eq!(cam_json["data"]["record_stream"], "sub");
     assert_eq!(cam_json["data"]["onvif_events_enabled"], false);
     assert!(
-        !state
-            .onvif_event_workers
-            .lock()
-            .await
-            .contains_key(&cam_id),
+        !state.onvif_event_workers.lock().await.contains_key(&cam_id),
         "ONVIF event worker must NOT run when onvif_events_enabled=false"
     );
 
@@ -577,11 +569,7 @@ async fn record_stream_validation_onvif_toggle_and_pullpoint_diagnostic_work() {
         .unwrap();
     assert_eq!(enable_ev.status(), StatusCode::OK);
     assert!(
-        state
-            .onvif_event_workers
-            .lock()
-            .await
-            .contains_key(&cam_id),
+        state.onvif_event_workers.lock().await.contains_key(&cam_id),
         "ONVIF event worker should spawn when onvif_events_enabled=true"
     );
 
@@ -602,11 +590,7 @@ async fn record_stream_validation_onvif_toggle_and_pullpoint_diagnostic_work() {
         .unwrap();
     assert_eq!(disable_ev.status(), StatusCode::OK);
     assert!(
-        !state
-            .onvif_event_workers
-            .lock()
-            .await
-            .contains_key(&cam_id),
+        !state.onvif_event_workers.lock().await.contains_key(&cam_id),
         "ONVIF event worker must stop when onvif_events_enabled=false"
     );
 

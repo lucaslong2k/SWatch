@@ -67,9 +67,8 @@ impl RtspOnvifBackchannelClient {
         username: &str,
         password: &str,
     ) -> Result<Self, BackchannelError> {
-        let mut parsed = Url::parse(rtsp_url).map_err(|e| {
-            BackchannelError::Transport(format!("URL RTSP không hợp lệ: {e}"))
-        })?;
+        let mut parsed = Url::parse(rtsp_url)
+            .map_err(|e| BackchannelError::Transport(format!("URL RTSP không hợp lệ: {e}")))?;
         let host = parsed
             .host_str()
             .ok_or_else(|| BackchannelError::Transport("Thiếu host trong RTSP URL".into()))?
@@ -89,13 +88,15 @@ impl RtspOnvifBackchannelClient {
         let _ = parsed.set_password(None);
         let clean_url = parsed.to_string();
 
-        let mut stream = tokio::time::timeout(
-            RTSP_TIMEOUT,
-            TcpStream::connect((host.as_str(), port)),
-        )
-        .await
-        .map_err(|_| BackchannelError::Transport("Kết nối RTSP backchannel quá thời gian".into()))?
-        .map_err(|e| BackchannelError::Transport(format!("Không thể kết nối TCP RTSP: {e}")))?;
+        let mut stream =
+            tokio::time::timeout(RTSP_TIMEOUT, TcpStream::connect((host.as_str(), port)))
+                .await
+                .map_err(|_| {
+                    BackchannelError::Transport("Kết nối RTSP backchannel quá thời gian".into())
+                })?
+                .map_err(|e| {
+                    BackchannelError::Transport(format!("Không thể kết nối TCP RTSP: {e}"))
+                })?;
 
         let mut cseq = 1u32;
         let mut auth_header: Option<String> = None;
@@ -116,13 +117,8 @@ impl RtspOnvifBackchannelClient {
 
         if desc.status_code == 401 && !eff_user.is_empty() {
             if let Some(www_auth) = desc.header("www-authenticate") {
-                auth_header = build_rtsp_auth_header(
-                    www_auth,
-                    "DESCRIBE",
-                    &clean_url,
-                    &eff_user,
-                    &eff_pass,
-                );
+                auth_header =
+                    build_rtsp_auth_header(www_auth, "DESCRIBE", &clean_url, &eff_user, &eff_pass);
             }
             if let Some(ref auth) = auth_header {
                 desc = send_rtsp_request(
@@ -296,7 +292,8 @@ async fn send_rtsp_request(
     extra_headers: &[(&str, &str)],
     auth_header: Option<&str>,
 ) -> Result<RtspResponse, BackchannelError> {
-    let mut req = format!("{method} {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nUser-Agent: SWatch-NVR/1.0\r\n");
+    let mut req =
+        format!("{method} {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nUser-Agent: SWatch-NVR/1.0\r\n");
     for (k, v) in extra_headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -321,14 +318,18 @@ async fn read_rtsp_response(stream: &mut TcpStream) -> Result<RtspResponse, Back
             break pos;
         }
         if buf.len() > 64 * 1024 {
-            return Err(BackchannelError::Transport("Header RTSP vượt 64 KiB".into()));
+            return Err(BackchannelError::Transport(
+                "Header RTSP vượt 64 KiB".into(),
+            ));
         }
         let n = tokio::time::timeout(RTSP_TIMEOUT, stream.read(&mut tmp))
             .await
             .map_err(|_| BackchannelError::Transport("Đọc phản hồi RTSP quá thời gian".into()))?
             .map_err(|e| BackchannelError::Transport(format!("Lỗi đọc RTSP: {e}")))?;
         if n == 0 {
-            return Err(BackchannelError::Transport("Camera đóng kết nối RTSP".into()));
+            return Err(BackchannelError::Transport(
+                "Camera đóng kết nối RTSP".into(),
+            ));
         }
         buf.extend_from_slice(&tmp[..n]);
     };
@@ -404,7 +405,11 @@ fn parse_sendonly_audio_track(sdp: &str, base_url: &str) -> Option<(String, u8)>
         let resolved_uri = match ctrl.as_deref() {
             Some(c) if c.starts_with("rtsp://") || c.starts_with("rtsps://") => c.to_string(),
             Some(c) if !c.is_empty() && c != "*" => {
-                format!("{}/{}", base_url.trim_end_matches('/'), c.trim_start_matches('/'))
+                format!(
+                    "{}/{}",
+                    base_url.trim_end_matches('/'),
+                    c.trim_start_matches('/')
+                )
             }
             _ => base_url.to_string(),
         };

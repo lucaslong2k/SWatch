@@ -84,17 +84,26 @@ async fn config_backup_and_atomic_restore_across_clean_db() {
     .unwrap();
 
     // Update volume path in exported backup to point inside dst_dir so it tests new-host migration
-    exported.payload.storage_volumes[0].mount_path =
-        dst_dir.path().join("recordings").to_string_lossy().to_string();
+    exported.payload.storage_volumes[0].mount_path = dst_dir
+        .path()
+        .join("recordings")
+        .to_string_lossy()
+        .to_string();
     // Recompute checksum after modifying mount_path in test, AND verify tampered checksum fails first
     let mut tampered = exported.clone();
     tampered.checksum_sha256 = "0000deadbeef".to_string();
-    assert!(restore_config_backup(&dst_state, None, tampered).await.is_err());
+    assert!(
+        restore_config_backup(&dst_state, None, tampered)
+            .await
+            .is_err()
+    );
 
     let valid_bytes = serde_json::to_vec(&exported.payload).unwrap();
     exported.checksum_sha256 = swatch::utils::crypto_helper::sha256_hex(&valid_bytes);
 
-    let summary = restore_config_backup(&dst_state, None, exported).await.unwrap();
+    let summary = restore_config_backup(&dst_state, None, exported)
+        .await
+        .unwrap();
     assert_eq!(summary.cameras_restored, 1);
     assert_eq!(summary.zones_restored, 1);
     assert_eq!(summary.alert_rules_restored, 1);

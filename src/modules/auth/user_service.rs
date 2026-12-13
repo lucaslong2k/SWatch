@@ -213,11 +213,7 @@ pub async fn update_user(
     Ok(())
 }
 
-pub async fn delete_user(
-    state: &AppState,
-    actor: &AuthUser,
-    user_id: i64,
-) -> Result<(), AppError> {
+pub async fn delete_user(state: &AppState, actor: &AuthUser, user_id: i64) -> Result<(), AppError> {
     if actor.user_id == user_id {
         return Err(AppError::BadRequest(
             "Không thể tự xóa tài khoản đang đăng nhập".into(),
@@ -253,7 +249,9 @@ pub fn get_camera_permissions(
     subject_id: i64,
 ) -> Result<Vec<CameraPermissionEntry>, AppError> {
     if subject_type != "user" && subject_type != "api_key" {
-        return Err(AppError::BadRequest("subject_type phải là user hoặc api_key".into()));
+        return Err(AppError::BadRequest(
+            "subject_type phải là user hoặc api_key".into(),
+        ));
     }
     let st = subject_type.to_string();
     state.pool.read(|conn| {
@@ -283,7 +281,9 @@ pub async fn update_camera_permissions(
     req: UpdateCameraPermissionsRequest,
 ) -> Result<(), AppError> {
     if req.subject_type != "user" && req.subject_type != "api_key" {
-        return Err(AppError::BadRequest("subject_type phải là user hoặc api_key".into()));
+        return Err(AppError::BadRequest(
+            "subject_type phải là user hoặc api_key".into(),
+        ));
     }
     let st = req.subject_type.clone();
     let sid = req.subject_id;

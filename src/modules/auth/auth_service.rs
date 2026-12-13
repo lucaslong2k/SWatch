@@ -118,7 +118,11 @@ pub async fn login(
             None,
             username.clone(),
             "auth",
-            if blocked { "ip_blocked" } else { "login_failed" },
+            if blocked {
+                "ip_blocked"
+            } else {
+                "login_failed"
+            },
             None,
             client_ip,
             json!({ "reason": "user_not_found" }),
@@ -153,7 +157,11 @@ pub async fn login(
             Some(user_id),
             db_username,
             "auth",
-            if blocked { "ip_blocked" } else { "login_failed" },
+            if blocked {
+                "ip_blocked"
+            } else {
+                "login_failed"
+            },
             Some(user_id.to_string()),
             client_ip,
             json!({ "reason": "bad_password" }),
@@ -246,7 +254,9 @@ pub async fn change_own_password(
         .ok_or_else(|| AppError::Unauthorized("Tài khoản không tồn tại hoặc đã bị khóa".into()))?;
 
     if !verify_password(&req.current_password, &current_hash).await {
-        return Err(AppError::Unauthorized("Mật khẩu hiện tại không đúng".into()));
+        return Err(AppError::Unauthorized(
+            "Mật khẩu hiện tại không đúng".into(),
+        ));
     }
 
     let new_hash = hash_password(&req.new_password).await?;

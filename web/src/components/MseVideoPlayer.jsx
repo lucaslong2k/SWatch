@@ -182,12 +182,32 @@ export function MseVideoPlayer({
       }
     };
 
+    const onSourceBufferUpdateEnd = () => {
+      trimAndChaseLive();
+      drainQueue();
+    };
+
+    const onSourceBufferError = () => {
+      rebuildPipeline();
+    };
+
     const cleanupMediaSource = () => {
-      sourceBuffer = null;
+      if (sourceBuffer) {
+        sourceBuffer.removeEventListener('updateend', onSourceBufferUpdateEnd);
+        sourceBuffer.removeEventListener('error', onSourceBufferError);
+        sourceBuffer = null;
+      }
       currentMime = '';
       queue = [];
       if (ms) {
         ms.removeEventListener('sourceopen', onSourceOpen);
+        try {
+          if (ms.readyState === 'open') {
+            ms.endOfStream();
+          }
+        } catch {
+          // ignore endOfStream errors during teardown
+        }
         ms = null;
       }
       if (objectUrl) {
@@ -377,13 +397,8 @@ export function MseVideoPlayer({
               sourceBuffer = ms.addSourceBuffer(msg.mime);
               currentMime = msg.mime;
               sourceBuffer.mode = 'segments';
-              sourceBuffer.addEventListener('updateend', () => {
-                trimAndChaseLive();
-                drainQueue();
-              });
-              sourceBuffer.addEventListener('error', () => {
-                rebuildPipeline();
-              });
+              sourceBuffer.addEventListener('updateend', onSourceBufferUpdateEnd);
+              sourceBuffer.addEventListener('error', onSourceBufferError);
             } catch {
               setPlayerMode('snapshot');
               ws?.close();
@@ -414,7 +429,7 @@ export function MseVideoPlayer({
         }
       };
       ws.onmessage = (ev) => {
-        if (cancelled) return;
+        if (cancelled || rebuildPending) return;
         if (typeof ev.data === 'string') {
           try {
             handleControl(JSON.parse(ev.data));
@@ -474,9 +489,12 @@ export function MseVideoPlayer({
       resetPlaybackRate();
       try {
         if (ws) {
+          ws.onopen = null;
+          ws.onmessage = null;
           ws.onclose = null;
           ws.onerror = null;
           ws.close();
+          ws = null;
         }
       } catch {
         // ignore
@@ -637,19 +655,26 @@ export function MseVideoPlayer({
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (flushTimer) clearTimeout(flushTimer);
+      stagedChunks = [];
+      stagedSamplesTotal = 0;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pointerdown', onUserInteract);
       window.removeEventListener('keydown', onUserInteract);
       try {
         if (ws) {
+          ws.onopen = null;
+          ws.onmessage = null;
           ws.onclose = null;
           ws.onerror = null;
           ws.close();
+          ws = null;
         }
       } catch {
         // ignore
       }
-      ctx.close().catch(() => {});
+      if (ctx.state !== 'closed') {
+        ctx.close().catch(() => {});
+      }
     };
   }, [
     camera.id,
@@ -777,6 +802,8 @@ export function MseVideoPlayer({
                 type="button"
                 onClick={onToggleMute}
                 title={muted ? t('unmuteAudio') : t('muteAudio')}
+                aria-label={muted ? t('unmuteAudio') : t('muteAudio')}
+                aria-pressed={!muted}
                 class={`px-2 py-1 rounded font-medium transition cursor-pointer ${
                   muted ? 'bg-white/15 hover:bg-white/25' : 'bg-emerald-600 hover:bg-emerald-500'
                 }`}
@@ -790,6 +817,7 @@ export function MseVideoPlayer({
                 downloadCameraSnapshot(camera.id, videoRef.current, t('snapshotUnavailableHint'))
               }
               title={t('snapshotBtn')}
+              aria-label={t('snapshotBtn')}
               class="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-medium transition cursor-pointer"
             >
               📷
@@ -799,6 +827,7 @@ export function MseVideoPlayer({
                 type="button"
                 onClick={() => onOpenPtz(camera)}
                 title={t('ptzBtn')}
+                aria-label={t('ptzBtn')}
                 class="px-2 py-1 rounded bg-white/15 hover:bg-brand-500 font-semibold transition cursor-pointer"
               >
                 PTZ
@@ -809,6 +838,7 @@ export function MseVideoPlayer({
                 type="button"
                 onClick={() => onExpand(camera.id)}
                 title={t('fullscreenBtn')}
+                aria-label={t('fullscreenBtn')}
                 class="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-medium transition cursor-pointer"
               >
                 ⛶

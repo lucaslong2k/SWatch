@@ -206,7 +206,8 @@ pub fn list_volumes_with_health(state: &AppState) -> Result<Vec<StorageVolumeDto
         } else {
             None
         };
-        let is_external = mount_accessible && !on_os_disk && mounted_info.is_some_and(|m| m.is_external);
+        let is_external =
+            mount_accessible && !on_os_disk && mounted_info.is_some_and(|m| m.is_external);
         let filesystem_type = mounted_info.and_then(|m| m.filesystem_type.clone());
         let device_label = mounted_info.and_then(|m| m.label.clone());
         let grant_command = if mount_accessible && !writable {
@@ -248,11 +249,21 @@ pub fn list_volumes_with_health(state: &AppState) -> Result<Vec<StorageVolumeDto
     Ok(out)
 }
 
+pub fn redact_volumes_for_role(volumes: &mut [StorageVolumeDto], is_admin: bool) {
+    if !is_admin {
+        for v in volumes {
+            v.grant_command = None;
+        }
+    }
+}
+
 pub async fn handle_list_volumes(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
 ) -> ApiResult<Vec<StorageVolumeDto>> {
-    Ok(ApiResponse::ok(list_volumes_with_health(&state)?, "OK"))
+    let mut volumes = list_volumes_with_health(&state)?;
+    redact_volumes_for_role(&mut volumes, user.is_admin());
+    Ok(ApiResponse::ok(volumes, "OK"))
 }
 
 fn sync_manifest_volume(state: &AppState, volume_id: i64, is_default: bool) {
@@ -284,7 +295,9 @@ pub async fn handle_create_volume(
     ensure_admin(&user)?;
     let name = req.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Tên vùng lưu trữ không được để trống".into()));
+        return Err(AppError::BadRequest(
+            "Tên vùng lưu trữ không được để trống".into(),
+        ));
     }
     let abs_path = validate_volume_mount_path(&req.mount_path)?;
     let mount_str = abs_path.to_string_lossy().to_string();
@@ -310,6 +323,19 @@ pub async fn handle_create_volume(
     }
 
     ensure_volume_writable(&abs_path, &vol_uuid, &state.db_uuid, now_ms)?;
+
+    if let Some(exp_dev) = req.expected_dev_id
+        && path_dev_id(&abs_path) != Some(exp_dev)
+    {
+        let _ =
+            std::fs::remove_file(abs_path.join(crate::config::app_config::VOLUME_META_FILENAME));
+        return Err(AppError::coded_params(
+            StatusCode::CONFLICT,
+            ERR_STORAGE_DEVICE_DISCONNECTED,
+            json!({ "path": mount_str }),
+            format!("Ổ lưu trữ tại '{mount_str}' đã thay đổi hoặc bị ngắt kết nối"),
+        ));
+    }
 
     let vol_uuid_c = vol_uuid.clone();
     let mount_c = mount_str.clone();
@@ -428,7 +454,9 @@ pub async fn handle_set_default_volume(
     body: Option<Json<SetDefaultVolumeRequest>>,
 ) -> ApiResult<SetDefaultVolumeOutcomeDto> {
     ensure_admin(&user)?;
-    let apply_existing = body.map(|Json(r)| r.apply_to_existing_cameras).unwrap_or(false);
+    let apply_existing = body
+        .map(|Json(r)| r.apply_to_existing_cameras)
+        .unwrap_or(false);
     let now_ms = unix_now_ms();
 
     let vol_row: Option<(String, String)> = state.pool.read(|conn| {
@@ -659,4 +687,54 @@ pub async fn handle_prune_volume(
         }),
         "Đã kiểm tra sàn an toàn và dọn dẹp vùng lưu trữ",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_volume_dto(grant_command: Option<&str>) -> StorageVolumeDto {
+        StorageVolumeDto {
+            id: 1,
+            uuid: "vol-1".into(),
+            name: "Main".into(),
+            mount_path: "/var/lib/swatch/recordings".into(),
+            max_quota_bytes: 0,
+            reserved_free_bytes: 0,
+            min_free_percent: 5.0,
+            retention_continuous_days: 7,
+            retention_event_days: 30,
+            status: "active".into(),
+            is_default: true,
+            total_bytes: 1000,
+            free_bytes: 500,
+            free_percent: 50.0,
+            safety_floor_reached: false,
+            meta_valid: true,
+            segment_count: 2,
+            swatch_used_bytes: 100,
+            on_os_disk: false,
+            near_full: false,
+            writable: false,
+            is_external: false,
+            filesystem_type: None,
+            device_label: None,
+            grant_command: grant_command.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn redact_volumes_hides_grant_command_from_non_admin_roles() {
+        let mut admin_vols = vec![sample_volume_dto(Some("sudo chown swatch:swatch /mnt/cam"))];
+        redact_volumes_for_role(&mut admin_vols, true);
+        assert_eq!(
+            admin_vols[0].grant_command.as_deref(),
+            Some("sudo chown swatch:swatch /mnt/cam")
+        );
+
+        let mut viewer_vols = vec![sample_volume_dto(Some("sudo chown swatch:swatch /mnt/cam"))];
+        redact_volumes_for_role(&mut viewer_vols, false);
+        assert!(viewer_vols[0].grant_command.is_none());
+        assert_eq!(viewer_vols[0].name, "Main");
+    }
 }

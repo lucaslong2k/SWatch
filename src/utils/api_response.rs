@@ -228,9 +228,12 @@ impl AppError {
                 params,
                 message,
             } => (*status, *code, params.clone(), message.clone()),
-            AppError::MustChangePassword(m) => {
-                (StatusCode::FORBIDDEN, MUST_CHANGE_PASSWORD_CODE, None, m.clone())
-            }
+            AppError::MustChangePassword(m) => (
+                StatusCode::FORBIDDEN,
+                MUST_CHANGE_PASSWORD_CODE,
+                None,
+                m.clone(),
+            ),
             AppError::StoragePermissionRequired { message, path, .. } => {
                 let mut params = Map::new();
                 params.insert("path".to_string(), Value::String(path.clone()));
@@ -324,7 +327,9 @@ fn classify_bad_request_message(msg: &str) -> (&'static str, Option<Map<String, 
     if lower.contains("path traversal") || lower.contains("..") {
         return (ERR_PATH_TRAVERSAL, None);
     }
-    if lower.contains("đường dẫn") && (lower.contains("tuyệt đối") || lower.contains("không hợp lệ")) {
+    if lower.contains("đường dẫn")
+        && (lower.contains("tuyệt đối") || lower.contains("không hợp lệ"))
+    {
         return (ERR_STORAGE_PATH_INVALID, None);
     }
     if lower.contains("rtsp") {
@@ -342,7 +347,8 @@ fn classify_bad_request_message(msg: &str) -> (&'static str, Option<Map<String, 
     if lower.contains("polygon") || lower.contains("đa giác") {
         return (ERR_ZONE_INVALID_POLYGON, None);
     }
-    if lower.contains("tên đăng nhập đã tồn tại") || lower.contains("người dùng đã tồn tại") {
+    if lower.contains("tên đăng nhập đã tồn tại") || lower.contains("người dùng đã tồn tại")
+    {
         return (ERR_USER_EXISTS, None);
     }
     if lower.contains("mật khẩu") && (lower.contains("ký tự") || lower.contains("ngắn")) {
@@ -362,7 +368,9 @@ fn classify_unauthorized_message(msg: &str) -> &'static str {
     if lower.contains("bị vô hiệu") || lower.contains("vô hiệu hóa") {
         return ERR_AUTH_ACCOUNT_DISABLED;
     }
-    if lower.contains("totp") && (lower.contains("thiếu") || lower.contains("bắt buộc") || lower.contains("nhập mã")) {
+    if lower.contains("totp")
+        && (lower.contains("thiếu") || lower.contains("bắt buộc") || lower.contains("nhập mã"))
+    {
         return ERR_AUTH_TOTP_REQUIRED;
     }
     if lower.contains("totp") || lower.contains("2fa") {
@@ -375,7 +383,8 @@ fn classify_unauthorized_message(msg: &str) -> &'static str {
     {
         return ERR_AUTH_INVALID_CREDENTIALS;
     }
-    if lower.contains("hết hạn") || lower.contains("chưa đăng nhập") || lower.contains("phiên") {
+    if lower.contains("hết hạn") || lower.contains("chưa đăng nhập") || lower.contains("phiên")
+    {
         return ERR_AUTH_SESSION_EXPIRED;
     }
     ERR_UNAUTHORIZED
@@ -421,7 +430,10 @@ fn classify_forbidden_message(msg: &str) -> &'static str {
     {
         return ERR_SSRF_LOCAL_BLOCKED;
     }
-    if lower.contains("traversal") || lower.contains("thoát khỏi") || lower.contains("thư mục hệ thống") {
+    if lower.contains("traversal")
+        || lower.contains("thoát khỏi")
+        || lower.contains("thư mục hệ thống")
+    {
         return ERR_PATH_TRAVERSAL;
     }
     if lower.contains("chưa có mật khẩu đăng nhập") {
@@ -430,10 +442,12 @@ fn classify_forbidden_message(msg: &str) -> &'static str {
     if lower.contains("tài khoản đã bị khóa") || lower.contains("bị vô hiệu") {
         return ERR_AUTH_ACCOUNT_DISABLED;
     }
-    if lower.contains("chỉ admin") {
+    if lower.contains("chỉ admin") || lower.contains("chỉ quản trị viên") {
         return ERR_AUTH_ADMIN_REQUIRED;
     }
-    if lower.contains("chia sẻ") && (lower.contains("hết hạn") || lower.contains("giới hạn lượt xem")) {
+    if lower.contains("chia sẻ")
+        && (lower.contains("hết hạn") || lower.contains("giới hạn lượt xem"))
+    {
         return ERR_SHARE_EXPIRED;
     }
     if lower.contains("không có quyền") {
@@ -447,10 +461,14 @@ fn classify_not_found_message(msg: &str) -> &'static str {
     if lower.contains("camera") {
         return ERR_CAMERA_NOT_FOUND;
     }
-    if lower.contains("vùng lưu trữ") || lower.contains("storage volume") {
+    if lower.contains("vùng lưu trữ")
+        || lower.contains("ổ lưu trữ")
+        || lower.contains("storage volume")
+    {
         return ERR_STORAGE_NOT_FOUND;
     }
-    if lower.contains("đoạn ghi") || lower.contains("segment") {
+    if lower.contains("đoạn ghi") || lower.contains("phân đoạn") || lower.contains("segment")
+    {
         return ERR_RECORDING_NOT_FOUND;
     }
     if lower.contains("chia sẻ") && lower.contains("hết hạn") {
@@ -552,3 +570,35 @@ impl IntoResponse for AppError {
 }
 
 pub type ApiResult<T> = Result<Json<ApiResponse<T>>, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_covers_admin_storage_recording_and_redacts_internal_errors() {
+        assert_eq!(
+            AppError::Forbidden("Chỉ quản trị viên (admin) mới có quyền".into())
+                .classify()
+                .1,
+            ERR_AUTH_ADMIN_REQUIRED
+        );
+        assert_eq!(
+            AppError::NotFound("Không tìm thấy ổ lưu trữ '/mnt/usb'".into())
+                .classify()
+                .1,
+            ERR_STORAGE_NOT_FOUND
+        );
+        assert_eq!(
+            AppError::NotFound("Không tìm thấy phân đoạn".into())
+                .classify()
+                .1,
+            ERR_RECORDING_NOT_FOUND
+        );
+        let (_, code, params, msg) =
+            AppError::Internal("rtsp://admin:SuperSecret@192.168.1.2/stream".into()).classify();
+        assert_eq!(code, ERR_INTERNAL);
+        assert!(params.is_none());
+        assert!(!msg.contains("SuperSecret"));
+    }
+}

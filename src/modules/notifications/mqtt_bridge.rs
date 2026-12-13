@@ -16,9 +16,9 @@ use crate::modules::storage::storage_pool::check_volume_health;
 use crate::modules::streaming::snapshot_service::fetch_camera_snapshot;
 use crate::utils::api_response::AppError;
 use crate::utils::mqtt_codec::{
-    MqttConnectParams, MqttPacket, MqttStream, connect_mqtt_transport,
-    encode_connect_packet, encode_disconnect_packet, encode_pingreq_packet, encode_puback_packet,
-    encode_publish_packet, encode_subscribe_packet,
+    MqttConnectParams, MqttPacket, MqttStream, connect_mqtt_transport, encode_connect_packet,
+    encode_disconnect_packet, encode_pingreq_packet, encode_puback_packet, encode_publish_packet,
+    encode_subscribe_packet,
 };
 use crate::utils::time_formatter::unix_now_ms;
 
@@ -180,7 +180,14 @@ pub fn build_ha_discovery_configs(
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
         .take(12)
         .collect();
-    let nvr_id = format!("swatch_{}", if short_node.is_empty() { "nvr" } else { &short_node });
+    let nvr_id = format!(
+        "swatch_{}",
+        if short_node.is_empty() {
+            "nvr"
+        } else {
+            &short_node
+        }
+    );
     let avail_topic = format!("{topic_prefix}/system/availability");
     let sys_device = json!({
         "identifiers": [nvr_id],
@@ -423,11 +430,13 @@ pub async fn handle_inbound_mqtt_command(
     if topic == snooze_set_topic {
         let mins = trimmed_payload
             .parse::<i64>()
-            .unwrap_or(if trimmed_payload.eq_ignore_ascii_case("OFF") || trimmed_payload == "0" {
-                0
-            } else {
-                30
-            })
+            .unwrap_or(
+                if trimmed_payload.eq_ignore_ascii_case("OFF") || trimmed_payload == "0" {
+                    0
+                } else {
+                    30
+                },
+            )
             .clamp(0, 1440);
         let dto = snooze_alerts(state, &actor, mins).await?;
         return Ok(Some((
@@ -517,7 +526,8 @@ pub fn spawn_mqtt_bridge_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                 Err(err) => {
                     let safe_err = crate::utils::crypto_helper::redact_url_credentials(&err);
                     tracing::warn!("MQTT bridge lỗi ({}): {}", cfg.broker_host, safe_err);
-                    update_plugin_runtime_status(&state, cfg.plugin_id, "error", Some(&safe_err)).await;
+                    update_plugin_runtime_status(&state, cfg.plugin_id, "error", Some(&safe_err))
+                        .await;
                     update_mqtt_status(
                         &state,
                         MqttRuntimeStatus {
@@ -551,7 +561,10 @@ async fn run_mqtt_session(state: &AppState, cfg: &MqttBridgeSettings) -> Result<
 
     let avail_topic = format!("{}/system/availability", cfg.topic_prefix);
     let connect_pkt = encode_connect_packet(&MqttConnectParams {
-        client_id: format!("swatch-nvr-{}", state.db_uuid.chars().take(8).collect::<String>()),
+        client_id: format!(
+            "swatch-nvr-{}",
+            state.db_uuid.chars().take(8).collect::<String>()
+        ),
         keepalive_secs: 30,
         clean_session: true,
         username: cfg.username.clone(),
@@ -574,7 +587,13 @@ async fn run_mqtt_session(state: &AppState, cfg: &MqttBridgeSettings) -> Result<
     }
 
     stream
-        .write_all(&encode_publish_packet(&avail_topic, b"online", true, 0, None)?)
+        .write_all(&encode_publish_packet(
+            &avail_topic,
+            b"online",
+            true,
+            0,
+            None,
+        )?)
         .await?;
 
     let cameras = load_mqtt_cameras(state).unwrap_or_default();
@@ -617,7 +636,9 @@ async fn run_mqtt_session(state: &AppState, cfg: &MqttBridgeSettings) -> Result<
             b"offline".as_slice()
         };
         stream
-            .write_all(&encode_publish_packet(&cam_avail, online_val, true, 0, None)?)
+            .write_all(&encode_publish_packet(
+                &cam_avail, online_val, true, 0, None,
+            )?)
             .await?;
     }
 
@@ -626,7 +647,8 @@ async fn run_mqtt_session(state: &AppState, cfg: &MqttBridgeSettings) -> Result<
     let cmd_mode = format!("{}/system/alert_mode/set", cfg.topic_prefix);
     let cmd_snooze = format!("{}/system/snooze/set", cfg.topic_prefix);
     let cmd_alerts = format!("{}/alerts/#", cfg.topic_prefix);
-    let sub_pkt = encode_subscribe_packet(1, &[(&cmd_mode, 0), (&cmd_snooze, 0), (&cmd_alerts, 0)])?;
+    let sub_pkt =
+        encode_subscribe_packet(1, &[(&cmd_mode, 0), (&cmd_snooze, 0), (&cmd_alerts, 0)])?;
     stream.write_all(&sub_pkt).await?;
 
     update_plugin_runtime_status(state, cfg.plugin_id, "online", None).await;

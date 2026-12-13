@@ -6,9 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::app_state::AppState;
-use crate::config::app_config::{
-    WatchdogSettingsCache, read_system_settings, write_volume_meta,
-};
+use crate::config::app_config::{WatchdogSettingsCache, read_system_settings, write_volume_meta};
 use crate::middlewares::audit_logger::log_audit_event;
 use crate::middlewares::auth_guard::AuthUser;
 use crate::middlewares::trusted_proxy_extractor::parse_trusted_proxies;
@@ -856,7 +854,8 @@ pub async fn restore_config_backup(
     {
         *guard = parse_trusted_proxies(raw_proxies);
     }
-    let _ = crate::modules::notifications::alert_mode_service::reload_alert_mode_cache_from_db(state);
+    let _ =
+        crate::modules::notifications::alert_mode_service::reload_alert_mode_cache_from_db(state);
     if let Ok(sys_settings) = state.pool.read(read_system_settings)
         && let Ok(mut guard) = state.watchdog_settings.write()
     {

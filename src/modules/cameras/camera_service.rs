@@ -143,13 +143,19 @@ fn validate_camera_enums(
         return Err(AppError::BadRequest("ingest_engine không hợp lệ".into()));
     }
     if !matches!(rtsp_transport, "auto" | "tcp" | "udp") {
-        return Err(AppError::BadRequest("rtsp_transport phải là auto|tcp|udp".into()));
+        return Err(AppError::BadRequest(
+            "rtsp_transport phải là auto|tcp|udp".into(),
+        ));
     }
     if !matches!(record_mode, "always" | "events_only" | "disabled") {
-        return Err(AppError::BadRequest("record_mode phải là always|events_only|disabled".into()));
+        return Err(AppError::BadRequest(
+            "record_mode phải là always|events_only|disabled".into(),
+        ));
     }
     if !matches!(record_stream, "main" | "sub") {
-        return Err(AppError::BadRequest("record_stream phải là main|sub".into()));
+        return Err(AppError::BadRequest(
+            "record_stream phải là main|sub".into(),
+        ));
     }
     Ok(())
 }
@@ -295,7 +301,9 @@ pub async fn create_camera(
 ) -> Result<CameraDto, AppError> {
     let name = req.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Tên camera không được để trống".into()));
+        return Err(AppError::BadRequest(
+            "Tên camera không được để trống".into(),
+        ));
     }
     let ip_address = validate_probe_host(&req.ip_address)?;
     validate_probe_url(&req.main_rtsp_url)?;
@@ -326,6 +334,15 @@ pub async fn create_camera(
     if let Some(ref ox) = onvif_xaddr {
         validate_probe_url(ox)?;
     }
+    let ptz_xaddr = req
+        .ptz_xaddr
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    if let Some(ref px) = ptz_xaddr {
+        validate_probe_url(px)?;
+    }
     let events_xaddr = req
         .events_xaddr
         .as_deref()
@@ -340,7 +357,12 @@ pub async fn create_camera(
     let rtsp_transport = req.rtsp_transport.unwrap_or_else(|| "auto".to_string());
     let record_mode = req.record_mode.unwrap_or_else(|| "always".to_string());
     let record_stream = req.record_stream.unwrap_or_else(|| "main".to_string());
-    validate_camera_enums(&ingest_engine, &rtsp_transport, &record_mode, &record_stream)?;
+    validate_camera_enums(
+        &ingest_engine,
+        &rtsp_transport,
+        &record_mode,
+        &record_stream,
+    )?;
     if record_stream == "sub" && sub_rtsp_url.is_none() {
         return Err(AppError::BadRequest(
             "Không thể chọn ghi hình luồng phụ (sub) khi chưa cấu hình sub_rtsp_url".into(),
@@ -349,7 +371,9 @@ pub async fn create_camera(
 
     let schedule_json = req.record_schedule_json.unwrap_or_else(|| "{}".to_string());
     if serde_json::from_str::<serde_json::Value>(&schedule_json).is_err() {
-        return Err(AppError::BadRequest("record_schedule_json không phải JSON hợp lệ".into()));
+        return Err(AppError::BadRequest(
+            "record_schedule_json không phải JSON hợp lệ".into(),
+        ));
     }
 
     let username = req.username.unwrap_or_default();
@@ -357,14 +381,31 @@ pub async fn create_camera(
     let password_enc = encrypt_secret(&state.master_enc_key, &password_plain)?;
 
     let volume_id = match req.storage_volume_id {
-        Some(vid) => vid,
+        Some(vid) => {
+            let exists: bool = state.pool.read(|conn| {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM storage_volumes WHERE id = ?1)",
+                    params![vid],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|v| v == 1)
+                .map_err(AppError::from)
+            })?;
+            if !exists {
+                return Err(AppError::NotFound(format!(
+                    "Không tìm thấy vùng lưu trữ #{vid}"
+                )));
+            }
+            vid
+        }
         None => state.pool.read(|conn| {
             conn.query_row(
                 "SELECT id FROM storage_volumes ORDER BY is_default DESC, id ASC LIMIT 1",
                 [],
                 |r| r.get(0),
             )
-            .map_err(AppError::from)
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("Không tìm thấy vùng lưu trữ mặc định".into()))
         })?,
     };
 
@@ -415,11 +456,11 @@ pub async fn create_camera(
                     username,
                     password_enc,
                     ingest_engine,
-                    req.main_rtsp_url,
+                    req.main_rtsp_url.trim(),
                     sub_rtsp_url,
                     snapshot_url,
                     onvif_xaddr,
-                    req.ptz_xaddr,
+                    ptz_xaddr,
                     events_xaddr,
                     i64::from(sync_time),
                     rtsp_transport,
@@ -492,6 +533,18 @@ pub async fn update_camera(
         .ok_or_else(|| AppError::NotFound("Không tìm thấy camera".into()))
     })?;
 
+    let next_name = match req.name {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(AppError::BadRequest(
+                    "Tên camera không được để trống".into(),
+                ));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
     let next_ip_address = match req.ip_address {
         Some(raw) => {
             let trimmed = raw.trim();
@@ -523,8 +576,29 @@ pub async fn update_camera(
         .filter(|s| !s.is_empty());
     let next_model = req.model.map(|s| s.trim().to_string());
 
-    if let Some(ref u) = req.main_rtsp_url {
-        validate_probe_url(u)?;
+    let next_main_rtsp = match req.main_rtsp_url {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            validate_probe_url(&trimmed)?;
+            Some(trimmed)
+        }
+        None => None,
+    };
+    if let Some(vid) = req.storage_volume_id {
+        let exists: bool = state.pool.read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM storage_volumes WHERE id = ?1)",
+                params![vid],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v == 1)
+            .map_err(AppError::from)
+        })?;
+        if !exists {
+            return Err(AppError::NotFound(format!(
+                "Không tìm thấy vùng lưu trữ #{vid}"
+            )));
+        }
     }
 
     let next_sub_rtsp = match req.sub_rtsp_url {
@@ -621,7 +695,9 @@ pub async fn update_camera(
     if let Some(ref sched) = req.record_schedule_json
         && serde_json::from_str::<serde_json::Value>(sched).is_err()
     {
-        return Err(AppError::BadRequest("record_schedule_json không hợp lệ".into()));
+        return Err(AppError::BadRequest(
+            "record_schedule_json không hợp lệ".into(),
+        ));
     }
 
     let enc_pwd = match req.password {
@@ -630,6 +706,8 @@ pub async fn update_camera(
     };
 
     let ip_changed = next_ip_address.is_some();
+
+    let main_rtsp_changed = next_main_rtsp.is_some();
 
     state
         .writer
@@ -665,11 +743,11 @@ pub async fn update_camera(
                  model = COALESCE(?27, model) \
                  WHERE id = ?28",
                 params![
-                    req.name,
+                    next_name,
                     req.username,
                     enc_pwd,
                     req.ingest_engine,
-                    req.main_rtsp_url,
+                    next_main_rtsp,
                     next_sub_rtsp,
                     next_snapshot_url,
                     next_onvif_xaddr,
@@ -696,7 +774,7 @@ pub async fn update_camera(
                 ],
             )?;
             if req.rtsp_transport.as_deref().is_some_and(|t| t != "auto")
-                || req.main_rtsp_url.is_some()
+                || main_rtsp_changed
                 || ip_changed
             {
                 let key = rtsp_udp_learned_setting_key(camera_id);
@@ -782,6 +860,7 @@ pub async fn delete_camera(
             Ok(())
         })
         .await?;
+    cleanup_deleted_camera_state(state, camera_id).await;
     log_audit_event(
         &state.writer,
         Some(actor.user_id),
@@ -793,6 +872,31 @@ pub async fn delete_camera(
         json!({}),
     );
     Ok(())
+}
+
+async fn cleanup_deleted_camera_state(state: &AppState, camera_id: i64) {
+    state.snapshot_locks.lock().await.remove(&camera_id);
+    state.sub_hub_locks.lock().await.remove(&camera_id);
+    state.active_backchannels.lock().await.remove(&camera_id);
+    state
+        .hls_buffers
+        .lock()
+        .await
+        .retain(|(cid, _), _| *cid != camera_id);
+    state
+        .notification_cooldowns
+        .lock()
+        .await
+        .retain(|(cid, _, _, _), _| *cid != camera_id);
+    if let Ok(mut coords) = state.sub_coords.lock() {
+        coords.remove(&camera_id);
+    }
+    if let Ok(mut kinds) = state.sub_media_hub_kinds.lock() {
+        kinds.remove(&camera_id);
+    }
+    if let Ok(mut zones) = state.zone_cache.write() {
+        zones.remove(&camera_id);
+    }
 }
 
 pub async fn trigger_time_sync(state: &AppState, camera_id: i64) -> Result<i64, AppError> {
@@ -808,7 +912,8 @@ pub async fn trigger_time_sync(state: &AppState, camera_id: i64) -> Result<i64, 
 
     let (xaddr_opt, ip, user, pass_enc, port) = row;
     let url_host = format_url_host(&ip);
-    let xaddr = xaddr_opt.unwrap_or_else(|| format!("http://{url_host}:{port}/onvif/device_service"));
+    let xaddr =
+        xaddr_opt.unwrap_or_else(|| format!("http://{url_host}:{port}/onvif/device_service"));
     let password = decrypt_secret(&state.master_enc_key, &pass_enc)?;
     let synced_ms = sync_camera_time_onvif(&xaddr, &user, &password).await?;
 
@@ -844,6 +949,9 @@ pub async fn stop_camera_worker(state: &AppState, camera_id: i64) {
         let mut sub_hubs = state.sub_media_hubs.lock().await;
         sub_hubs.remove(&camera_id)
     };
+    if let Ok(mut kinds) = state.sub_media_hub_kinds.lock() {
+        kinds.remove(&camera_id);
+    }
     if let Some(sub_hub) = existing_sub {
         sub_hub.stop().await;
     }
@@ -880,6 +988,9 @@ pub async fn stop_all_camera_workers(state: &AppState) -> usize {
             camera_ids.insert(cid);
             sub_hubs.push(hub);
         }
+    }
+    if let Ok(mut kinds) = state.sub_media_hub_kinds.lock() {
+        kinds.clear();
     }
     {
         let mut evs = state.onvif_event_workers.lock().await;
@@ -953,7 +1064,9 @@ pub async fn subscribe_camera_stream(
         > unix_now_ms();
     let effective_kind = if wants_sub
         && !sub_blocked
-        && sub_rtsp_url.as_deref().is_some_and(|u| !u.trim().is_empty())
+        && sub_rtsp_url
+            .as_deref()
+            .is_some_and(|u| !u.trim().is_empty())
     {
         "sub"
     } else {
@@ -992,7 +1105,13 @@ pub async fn subscribe_camera_stream(
     let old_finished = {
         let mut sub_hubs = state.sub_media_hubs.lock().await;
         if let Some(hub) = sub_hubs.get(&camera_id) {
-            if !hub.is_finished() {
+            let kind_matches = state
+                .sub_media_hub_kinds
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&camera_id).cloned())
+                .is_none_or(|k| k == effective_kind);
+            if !hub.is_finished() && kind_matches {
                 return Ok(LiveStreamSubscription {
                     rx: hub.subscribe(),
                     prerecord: hub.prerecord_snapshot(),
@@ -1003,6 +1122,9 @@ pub async fn subscribe_camera_stream(
                     requested_stream: req_kind.to_string(),
                     fallback_to_main,
                 });
+            }
+            if let Ok(mut kinds) = state.sub_media_hub_kinds.lock() {
+                kinds.remove(&camera_id);
             }
             sub_hubs.remove(&camera_id)
         } else {
@@ -1044,6 +1166,9 @@ pub async fn subscribe_camera_stream(
         requested_stream: req_kind.to_string(),
         fallback_to_main,
     };
+    if let Ok(mut kinds) = state.sub_media_hub_kinds.lock() {
+        kinds.insert(camera_id, effective_kind.to_string());
+    }
     state.sub_media_hubs.lock().await.insert(camera_id, hub);
     Ok(sub)
 }
@@ -1297,4 +1422,148 @@ fn load_worker_config_with_options(
             reserved_free_bytes: reserved_free_bytes.max(0) as u64,
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::app_config::bootstrap_system;
+    use crate::config::hardware_profile::HardwareProfile;
+    use crate::db::db_batch_writer::DbBatchWriter;
+    use crate::db::sqlite_pool::SqlitePool;
+    use crate::middlewares::auth_guard::SubjectType;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn delete_camera_cleans_appstate_maps_and_update_rejects_empty_name() {
+        let dir = TempDir::new().unwrap();
+        let pool = Arc::new(SqlitePool::open(dir.path()).unwrap());
+        let writer = DbBatchWriter::start(pool.open_writer_conn().unwrap());
+        let boot = bootstrap_system(&pool, &writer, dir.path(), 18080)
+            .await
+            .unwrap();
+        let state = AppState::from_bootstrap(
+            dir.path().to_path_buf(),
+            pool,
+            writer,
+            boot,
+            HardwareProfile::detect(),
+        )
+        .unwrap();
+
+        let admin = AuthUser {
+            subject_type: SubjectType::User,
+            subject_id: 1,
+            user_id: 1,
+            username: "admin".to_string(),
+            role: "admin".to_string(),
+            client_ip: "127.0.0.1".to_string(),
+        };
+
+        let cam = create_camera(
+            &state,
+            &admin,
+            CreateCameraRequest {
+                name: "Front Gate".to_string(),
+                ip_address: "192.168.1.50".to_string(),
+                onvif_port: None,
+                rtsp_port: None,
+                brand: None,
+                model: None,
+                username: None,
+                password: None,
+                ingest_engine: None,
+                main_rtsp_url: "rtsp://192.168.1.50:554/stream1".to_string(),
+                sub_rtsp_url: None,
+                snapshot_url: None,
+                onvif_xaddr: None,
+                ptz_xaddr: None,
+                events_xaddr: None,
+                onvif_events_enabled: None,
+                sync_time_onvif: Some(false),
+                rtsp_transport: None,
+                record_mode: None,
+                record_schedule_json: None,
+                record_stream: None,
+                detect_source: Some("disabled".to_string()),
+                storage_volume_id: None,
+                has_ptz: None,
+                has_audio: None,
+                has_two_way_audio: None,
+                enabled: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+        let err = update_camera(
+            &state,
+            &admin,
+            cam.id,
+            UpdateCameraRequest {
+                name: Some("   ".to_string()),
+                ip_address: None,
+                onvif_port: None,
+                rtsp_port: None,
+                brand: None,
+                model: None,
+                username: None,
+                password: None,
+                ingest_engine: None,
+                main_rtsp_url: None,
+                sub_rtsp_url: None,
+                snapshot_url: None,
+                onvif_xaddr: None,
+                ptz_xaddr: None,
+                events_xaddr: None,
+                onvif_events_enabled: None,
+                sync_time_onvif: None,
+                rtsp_transport: None,
+                record_mode: None,
+                record_schedule_json: None,
+                record_stream: None,
+                detect_source: None,
+                storage_volume_id: None,
+                has_ptz: None,
+                has_audio: None,
+                has_two_way_audio: None,
+                enabled: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::BadRequest(_)));
+
+        let _ = state.sub_coord(cam.id);
+        state
+            .snapshot_locks
+            .lock()
+            .await
+            .insert(cam.id, Arc::new(tokio::sync::Mutex::new(())));
+        state
+            .sub_hub_locks
+            .lock()
+            .await
+            .insert(cam.id, Arc::new(tokio::sync::Mutex::new(())));
+        state
+            .sub_media_hub_kinds
+            .lock()
+            .unwrap()
+            .insert(cam.id, "sub".to_string());
+
+        delete_camera(&state, &admin, cam.id).await.unwrap();
+        assert!(!state.snapshot_locks.lock().await.contains_key(&cam.id));
+        assert!(!state.sub_hub_locks.lock().await.contains_key(&cam.id));
+        assert!(!state.sub_coords.lock().unwrap().contains_key(&cam.id));
+        assert!(
+            !state
+                .sub_media_hub_kinds
+                .lock()
+                .unwrap()
+                .contains_key(&cam.id)
+        );
+
+        state.writer.shutdown().await;
+    }
 }

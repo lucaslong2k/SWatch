@@ -62,7 +62,11 @@ fn resolve_choices(
 ) -> Result<UninstallChoices, CliError> {
     let account_created = account_created(paths);
     if assume_yes {
-        return Ok(UninstallChoices::from_flags(inventory, selection, account_created));
+        return Ok(UninstallChoices::from_flags(
+            inventory,
+            selection,
+            account_created,
+        ));
     }
     if !stdin_is_tty {
         return Err(CliError::needs_confirm(format!(
@@ -127,7 +131,9 @@ fn remove_data(
     for volume in &inventory.volumes {
         if !volume.present {
             if choices.purges_videos_of(volume) {
-                outcome.skipped_volumes.push(volume.mount_path.display().to_string());
+                outcome
+                    .skipped_volumes
+                    .push(volume.mount_path.display().to_string());
             }
             continue;
         }
@@ -153,7 +159,11 @@ fn remove_data(
     if choices.logs {
         remove_group_paths(&inventory.groups.logs, &mut outcome.removed_paths)?;
     }
-    for volume in inventory.volumes.iter().filter(|v| v.present && choices.purges_videos_of(v)) {
+    for volume in inventory
+        .volumes
+        .iter()
+        .filter(|v| v.present && choices.purges_videos_of(v))
+    {
         outcome
             .removed_paths
             .extend(prune_empty_dirs_bottom_up(&volume.mount_path, true));
@@ -247,7 +257,14 @@ pub fn run_uninstall_with_prompter(
     prompter: &mut dyn UninstallPrompter,
 ) -> Result<UninstallOutcome, CliError> {
     let inventory = UninstallInventory::collect(paths);
-    let choices = resolve_choices(paths, &inventory, selection, assume_yes, stdin_is_tty, prompter)?;
+    let choices = resolve_choices(
+        paths,
+        &inventory,
+        selection,
+        assume_yes,
+        stdin_is_tty,
+        prompter,
+    )?;
     let undeclared = detect_undeclared_artifacts(paths);
     let lifecycle_lock = paths.lifecycle_lock();
     let guard = acquire_named_lock(&lifecycle_lock, "vòng đời cài đặt/cập nhật")?;
@@ -255,7 +272,9 @@ pub fn run_uninstall_with_prompter(
     drop(guard);
     let mut outcome = result?;
     if remove_path_if_exists(&lifecycle_lock)? {
-        outcome.removed_paths.push(lifecycle_lock.display().to_string());
+        outcome
+            .removed_paths
+            .push(lifecycle_lock.display().to_string());
         prune_sandbox_ancestors(paths, &lifecycle_lock);
         outcome
             .removed_paths
@@ -275,7 +294,13 @@ pub fn run_uninstall_with_options(
     assume_yes: bool,
     stdin_is_tty: bool,
 ) -> Result<UninstallOutcome, CliError> {
-    run_uninstall_with_prompter(paths, selection, assume_yes, stdin_is_tty, &mut StdinPrompter)
+    run_uninstall_with_prompter(
+        paths,
+        selection,
+        assume_yes,
+        stdin_is_tty,
+        &mut StdinPrompter,
+    )
 }
 
 pub fn run_uninstall_with_paths(
@@ -301,10 +326,14 @@ fn render_outcome_text(outcome: &UninstallOutcome) -> String {
         out.push_str(&format!("  - Đã xóa: {path}\n"));
     }
     for path in &outcome.undeclared_removed {
-        out.push_str(&format!("  ! Đã dọn thành phần chưa khai báo trong bản kê: {path}\n"));
+        out.push_str(&format!(
+            "  ! Đã dọn thành phần chưa khai báo trong bản kê: {path}\n"
+        ));
     }
     for path in &outcome.skipped_volumes {
-        out.push_str(&format!("  ! Bỏ qua ổ lưu trữ vắng mặt (không chạm hệ thống tệp gốc): {path}\n"));
+        out.push_str(&format!(
+            "  ! Bỏ qua ổ lưu trữ vắng mặt (không chạm hệ thống tệp gốc): {path}\n"
+        ));
     }
     for account in &outcome.removed_accounts {
         out.push_str(&format!("  - Đã xóa tài khoản/nhóm: {account}\n"));
@@ -317,7 +346,10 @@ fn render_outcome_text(outcome: &UninstallOutcome) -> String {
         ));
     }
     if !outcome.kept_groups.is_empty() {
-        out.push_str(&format!("Đã giữ nguyên: {}\n", outcome.kept_groups.join(", ")));
+        out.push_str(&format!(
+            "Đã giữ nguyên: {}\n",
+            outcome.kept_groups.join(", ")
+        ));
     }
     for dir in &outcome.preserved_video_dirs {
         out.push_str(&format!("      • video còn lại tại {dir}\n"));
@@ -343,7 +375,12 @@ pub fn run_uninstall_command_with_options(
     if dry_run {
         let inventory = UninstallInventory::collect(&paths);
         let choices = UninstallChoices::from_flags(&inventory, selection, account_created(&paths));
-        let plan = UninstallPlan::build(&paths, &inventory, &choices, &detect_undeclared_artifacts(&paths));
+        let plan = UninstallPlan::build(
+            &paths,
+            &inventory,
+            &choices,
+            &detect_undeclared_artifacts(&paths),
+        );
         return if json_output {
             plan.render_json()
         } else {

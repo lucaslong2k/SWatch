@@ -22,7 +22,8 @@ use crate::utils::time_formatter::unix_now_ms;
 const PULL_CREATE_BODY: &str = r#"<tev:CreatePullPointSubscription xmlns:tev="http://www.onvif.org/ver10/events/wsdl"><tev:InitialTerminationTime>PT60S</tev:InitialTerminationTime></tev:CreatePullPointSubscription>"#;
 const PULL_MESSAGES_BODY: &str = r#"<tev:PullMessages xmlns:tev="http://www.onvif.org/ver10/events/wsdl"><tev:Timeout>PT15S</tev:Timeout><tev:MessageLimit>16</tev:MessageLimit></tev:PullMessages>"#;
 const RENEW_BODY: &str = r#"<wsnt:Renew xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><wsnt:TerminationTime>PT60S</wsnt:TerminationTime></wsnt:Renew>"#;
-const UNSUBSCRIBE_BODY: &str = r#"<wsnt:Unsubscribe xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"/>"#;
+const UNSUBSCRIBE_BODY: &str =
+    r#"<wsnt:Unsubscribe xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"/>"#;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OnvifEventsTestResultDto {
@@ -299,9 +300,9 @@ pub async fn process_incoming_camera_event(
     let uuid_c = event_uuid.clone();
     let end_ms = trigger_until_ms;
 
-    let event_id = state
-        .writer
-        .exec_blocking(move |conn| {
+    let writer = state.writer.clone();
+    let event_id = tokio::task::spawn_blocking(move || {
+        writer.exec_blocking(move |conn| {
             conn.execute(
                 "INSERT INTO events \
                  (event_uuid, camera_id, segment_id, event_type, label, confidence, start_time_ms, end_time_ms, metadata_json, is_pinned, created_at) \
@@ -318,7 +319,10 @@ pub async fn process_incoming_camera_event(
                 )?;
             }
             Ok(eid)
-        })?;
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Lỗi tác vụ ghi CSDL: {e}")))??;
 
     state.event_bus.publish(SystemEvent::CameraEvent {
         event_uuid,
@@ -339,16 +343,18 @@ pub async fn process_incoming_camera_event(
             });
     }
 
-    if notif.active_state && !state.eco_power_save.load(std::sync::atomic::Ordering::Relaxed) {
+    if notif.active_state
+        && !state
+            .eco_power_save
+            .load(std::sync::atomic::Ordering::Relaxed)
+    {
         let st = state.clone();
         state.task_manager.spawn_limited(async move {
             if let Ok(jpeg) =
                 crate::modules::streaming::snapshot_service::fetch_camera_snapshot(&st, camera_id)
                     .await
             {
-                let eco = st
-                    .eco_power_save
-                    .load(std::sync::atomic::Ordering::Relaxed);
+                let eco = st.eco_power_save.load(std::sync::atomic::Ordering::Relaxed);
                 let _ = st
                     .plugin_manager
                     .enqueue_frame(eco, camera_id, jpeg, "onvif")
@@ -473,6 +479,23 @@ pub async fn test_onvif_pullpoint_support(
     }
 }
 
+pub fn compute_onvif_retry_backoff(attempt: u32) -> Duration {
+    let secs = (1u64 << attempt.min(9)).min(300);
+    Duration::from_secs(secs)
+}
+
+fn is_soap_fault(xml: &str) -> bool {
+    let lower = xml.to_ascii_lowercase();
+    lower.contains(":fault>") || lower.contains("<fault>")
+}
+
+async fn sleep_or_shutdown(state: &AppState, dur: Duration) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(dur) => false,
+        _ = state.shutdown_notify.notified() => true,
+    }
+}
+
 pub fn spawn_onvif_event_listener(
     state: AppState,
     camera_id: i64,
@@ -486,52 +509,85 @@ pub fn spawn_onvif_event_listener(
         let mut attempt = 0u32;
 
         loop {
-            match send_onvif_soap_with_timeout(
-                &events_xaddr,
-                &username,
-                &password,
-                PULL_CREATE_BODY,
-                Duration::from_secs(6),
-            )
-            .await
-            {
+            let create_res = tokio::select! {
+                res = send_onvif_soap_with_timeout(
+                    &events_xaddr,
+                    &username,
+                    &password,
+                    PULL_CREATE_BODY,
+                    Duration::from_secs(6),
+                ) => res,
+                _ = state.shutdown_notify.notified() => break,
+            };
+
+            match create_res {
+                Ok(sub_xml) if is_soap_fault(&sub_xml) => {
+                    if attempt == 0 || attempt.is_multiple_of(10) {
+                        tracing::warn!(
+                            "Camera #{camera_id} ONVIF CreatePullPointSubscription SOAP Fault (attempt {})",
+                            attempt + 1
+                        );
+                    }
+                    let wait = compute_onvif_retry_backoff(attempt);
+                    attempt = attempt.saturating_add(1);
+                    if sleep_or_shutdown(&state, wait).await {
+                        break;
+                    }
+                }
                 Ok(sub_xml) => {
-                    attempt = 0;
                     let sub_url = parse_pull_point_address(&sub_xml)
                         .map(|a| rewrite_subscription_url(&events_xaddr, &a))
                         .unwrap_or_else(|| events_xaddr.clone());
 
                     let mut last_renew_ms = unix_now_ms();
+                    let mut received_pull_ok = false;
+                    let mut stopped = false;
+
                     loop {
                         if unix_now_ms() - last_renew_ms >= 40_000 {
-                            if let Err(err) = send_onvif_soap_with_timeout(
-                                &sub_url,
-                                &username,
-                                &password,
-                                RENEW_BODY,
-                                Duration::from_secs(5),
-                            )
-                            .await
-                            {
+                            let renew_res = tokio::select! {
+                                res = send_onvif_soap_with_timeout(
+                                    &sub_url,
+                                    &username,
+                                    &password,
+                                    RENEW_BODY,
+                                    Duration::from_secs(5),
+                                ) => res,
+                                _ = state.shutdown_notify.notified() => {
+                                    stopped = true;
+                                    break;
+                                }
+                            };
+                            if let Err(err) = renew_res {
                                 tracing::debug!(
                                     "Camera #{camera_id} ONVIF PullPoint Renew error: {}",
-                                    crate::utils::crypto_helper::redact_url_credentials(&err.to_string())
+                                    crate::utils::crypto_helper::redact_url_credentials(
+                                        &err.to_string()
+                                    )
                                 );
                                 break;
                             }
                             last_renew_ms = unix_now_ms();
                         }
 
-                        match send_onvif_soap_with_timeout(
-                            &sub_url,
-                            &username,
-                            &password,
-                            PULL_MESSAGES_BODY,
-                            Duration::from_secs(20),
-                        )
-                        .await
-                        {
-                            Ok(pull_xml) => {
+                        let pull_res = tokio::select! {
+                            res = send_onvif_soap_with_timeout(
+                                &sub_url,
+                                &username,
+                                &password,
+                                PULL_MESSAGES_BODY,
+                                Duration::from_secs(20),
+                            ) => res,
+                            _ = state.shutdown_notify.notified() => {
+                                stopped = true;
+                                break;
+                            }
+                        };
+
+                        match pull_res {
+                            Ok(pull_xml) if !is_soap_fault(&pull_xml) => {
+                                received_pull_ok = true;
+                                attempt = 0;
                                 let now_ms = unix_now_ms();
                                 let notifs = parse_pull_messages_notifications(&pull_xml);
                                 for n in notifs {
@@ -543,19 +599,52 @@ pub fn spawn_onvif_event_listener(
                                     {
                                         tracing::warn!(
                                             "Camera #{camera_id} event persist error: {}",
-                                            crate::utils::crypto_helper::redact_url_credentials(&err.to_string())
+                                            crate::utils::crypto_helper::redact_url_credentials(
+                                                &err.to_string()
+                                            )
                                         );
                                     }
                                 }
                             }
+                            Ok(_) => {
+                                tracing::debug!(
+                                    "Camera #{camera_id} PullMessages returned SOAP Fault; backing off"
+                                );
+                                break;
+                            }
                             Err(err) => {
                                 tracing::debug!(
-                                    "Camera #{camera_id} PullMessages exited ({}); re-subscribing",
-                                    crate::utils::crypto_helper::redact_url_credentials(&err.to_string())
+                                    "Camera #{camera_id} PullMessages exited ({}); backing off",
+                                    crate::utils::crypto_helper::redact_url_credentials(
+                                        &err.to_string()
+                                    )
                                 );
                                 break;
                             }
                         }
+                    }
+
+                    if stopped {
+                        let _ = send_onvif_soap_with_timeout(
+                            &sub_url,
+                            &username,
+                            &password,
+                            UNSUBSCRIBE_BODY,
+                            Duration::from_secs(2),
+                        )
+                        .await;
+                        break;
+                    }
+
+                    let wait = if received_pull_ok {
+                        Duration::from_secs(1)
+                    } else {
+                        let d = compute_onvif_retry_backoff(attempt);
+                        attempt = attempt.saturating_add(1);
+                        d
+                    };
+                    if sleep_or_shutdown(&state, wait).await {
+                        break;
                     }
                 }
                 Err(err) => {
@@ -566,11 +655,29 @@ pub fn spawn_onvif_event_listener(
                             crate::utils::crypto_helper::redact_url_credentials(&err.to_string())
                         );
                     }
-                    let backoff_secs = (1u64 << attempt.min(8)).min(300);
+                    let backoff = compute_onvif_retry_backoff(attempt);
                     attempt = attempt.saturating_add(1);
-                    tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                    if sleep_or_shutdown(&state, backoff).await {
+                        break;
+                    }
                 }
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn onvif_retry_backoff_grows_exponentially_and_caps_at_300s() {
+        assert_eq!(compute_onvif_retry_backoff(0), Duration::from_secs(1));
+        assert_eq!(compute_onvif_retry_backoff(1), Duration::from_secs(2));
+        assert_eq!(compute_onvif_retry_backoff(2), Duration::from_secs(4));
+        assert_eq!(compute_onvif_retry_backoff(5), Duration::from_secs(32));
+        assert_eq!(compute_onvif_retry_backoff(8), Duration::from_secs(256));
+        assert_eq!(compute_onvif_retry_backoff(9), Duration::from_secs(300));
+        assert_eq!(compute_onvif_retry_backoff(50), Duration::from_secs(300));
+    }
 }

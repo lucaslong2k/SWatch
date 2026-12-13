@@ -10,13 +10,15 @@ use crate::app_state::AppState;
 use crate::middlewares::audit_logger::log_audit_event;
 use crate::middlewares::auth_guard::AuthUser;
 use crate::modules::discovery::onvif_soap_client::{
-    parse_capabilities_or_services, parse_media_profiles, send_onvif_soap, xml_escape,
+    parse_capabilities_or_services, parse_media_profiles, rewrite_uri_host, send_onvif_soap,
+    xml_escape,
 };
 use crate::utils::api_response::AppError;
 use crate::utils::crypto_helper::decrypt_secret;
 use crate::utils::ssrf_guard::validate_probe_url;
 
-const GET_SERVICES_BODY: &str = r#"<tds:GetServices><tds:IncludeCapability>false</tds:IncludeCapability></tds:GetServices>"#;
+const GET_SERVICES_BODY: &str =
+    r#"<tds:GetServices><tds:IncludeCapability>false</tds:IncludeCapability></tds:GetServices>"#;
 const GET_PROFILES_BODY: &str = r#"<trt:GetProfiles/>"#;
 const PTZ_AUTO_STOP_SECS: u64 = 3;
 
@@ -78,7 +80,9 @@ async fn load_ptz_target(state: &AppState, camera_id: i64) -> Result<CameraPtzTa
     })?;
 
     let Some((has_ptz, ptz_opt, onvif_xaddr, username, pass_enc)) = row else {
-        return Err(AppError::NotFound(format!("Camera #{camera_id} không tồn tại")));
+        return Err(AppError::NotFound(format!(
+            "Camera #{camera_id} không tồn tại"
+        )));
     };
     if !has_ptz {
         return Err(AppError::BadRequest(
@@ -107,13 +111,29 @@ async fn resolve_profile_token(target: &CameraPtzTarget) -> String {
     if validate_probe_url(xaddr).is_err() {
         return "Profile_1".to_string();
     }
-    let media_xaddr = match send_onvif_soap(xaddr, &target.username, &target.password, GET_SERVICES_BODY).await {
-        Ok(xml) => parse_capabilities_or_services(&xml)
-            .media_xaddr
-            .unwrap_or_else(|| xaddr.clone()),
-        Err(_) => xaddr.clone(),
-    };
-    if let Ok(profiles_xml) = send_onvif_soap(&media_xaddr, &target.username, &target.password, GET_PROFILES_BODY).await
+    let media_xaddr =
+        match send_onvif_soap(xaddr, &target.username, &target.password, GET_SERVICES_BODY).await {
+            Ok(xml) => parse_capabilities_or_services(&xml)
+                .media_xaddr
+                .map(|u| {
+                    if let Ok(parsed) = url::Url::parse(xaddr)
+                        && let Some(h) = parsed.host_str()
+                    {
+                        rewrite_uri_host(h, parsed.port(), &u)
+                    } else {
+                        u
+                    }
+                })
+                .unwrap_or_else(|| xaddr.clone()),
+            Err(_) => xaddr.clone(),
+        };
+    if let Ok(profiles_xml) = send_onvif_soap(
+        &media_xaddr,
+        &target.username,
+        &target.password,
+        GET_PROFILES_BODY,
+    )
+    .await
         && let Some(first) = parse_media_profiles(&profiles_xml).into_iter().next()
         && !first.token.is_empty()
     {
@@ -138,7 +158,11 @@ pub fn parse_ptz_presets(xml: &str) -> Vec<PtzPresetDto> {
                 if local.eq_ignore_ascii_case("Preset") {
                     let mut token = String::new();
                     for attr in e.attributes().flatten() {
-                        if attr.key.local_name().as_ref().eq_ignore_ascii_case(b"token")
+                        if attr
+                            .key
+                            .local_name()
+                            .as_ref()
+                            .eq_ignore_ascii_case(b"token")
                             && let Ok(v) = attr.unescape_value()
                         {
                             token = v.trim().to_string();
@@ -185,7 +209,9 @@ pub async fn ptz_continuous_move(
     req: PtzMoveRequest,
 ) -> Result<(), AppError> {
     if !req.pan.is_finite() || !req.tilt.is_finite() || !req.zoom.is_finite() {
-        return Err(AppError::BadRequest("Giá trị pan/tilt/zoom không hợp lệ".into()));
+        return Err(AppError::BadRequest(
+            "Giá trị pan/tilt/zoom không hợp lệ".into(),
+        ));
     }
     let target = load_ptz_target(state, camera_id).await?;
     let profile_token = resolve_profile_token(&target).await;
@@ -243,7 +269,8 @@ pub async fn ptz_get_presets(
         r#"<tptz:GetPresets xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><tptz:ProfileToken>{}</tptz:ProfileToken></tptz:GetPresets>"#,
         xml_escape(&profile_token),
     );
-    let resp = send_onvif_soap(&target.ptz_xaddr, &target.username, &target.password, &body).await?;
+    let resp =
+        send_onvif_soap(&target.ptz_xaddr, &target.username, &target.password, &body).await?;
     Ok(parse_ptz_presets(&resp))
 }
 
@@ -266,9 +293,11 @@ pub async fn ptz_set_preset(
         xml_escape(&profile_token),
         xml_escape(&name),
     );
-    let resp = send_onvif_soap(&target.ptz_xaddr, &target.username, &target.password, &body).await?;
-    let token = crate::modules::discovery::onvif_soap_client::extract_first_tag_value(&resp, "PresetToken")
-        .unwrap_or_else(|| name.clone());
+    let resp =
+        send_onvif_soap(&target.ptz_xaddr, &target.username, &target.password, &body).await?;
+    let token =
+        crate::modules::discovery::onvif_soap_client::extract_first_tag_value(&resp, "PresetToken")
+            .unwrap_or_else(|| name.clone());
 
     log_audit_event(
         &state.writer,

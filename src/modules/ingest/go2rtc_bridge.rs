@@ -94,7 +94,10 @@ pub fn go2rtc_stream_name_for_kind(
     }
 }
 
-pub fn build_go2rtc_rtsp_url(cfg: &Go2RtcSidecarConfig, camera_id: i64) -> Result<String, AppError> {
+pub fn build_go2rtc_rtsp_url(
+    cfg: &Go2RtcSidecarConfig,
+    camera_id: i64,
+) -> Result<String, AppError> {
     let parsed = Url::parse(&cfg.endpoint_url)
         .map_err(|e| AppError::BadRequest(format!("endpoint_url go2rtc không hợp lệ: {e}")))?;
     let host = parsed

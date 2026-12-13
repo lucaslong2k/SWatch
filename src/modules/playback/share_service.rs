@@ -1,6 +1,4 @@
-use axum::{
-    http::{HeaderMap, header},
-};
+use axum::http::{HeaderMap, header};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -141,9 +139,10 @@ pub async fn create_share_link(
     let hash_c = token_hash.clone();
     let pw_c = password_hash.clone();
 
-    let id = state
-        .writer
-        .exec_blocking(move |conn| {
+    let writer = state.writer.clone();
+    let id = tokio::task::spawn_blocking(move || {
+        writer.exec_blocking(move |conn| {
+            let _ = conn.execute("DELETE FROM share_links WHERE expires_at < ?1", params![now_ms]);
             conn.execute(
                 "INSERT INTO share_links \
                  (token_hash, camera_id, event_id, start_time_ms, end_time_ms, password_hash, expires_at, max_views, view_count, created_by, created_at) \
@@ -151,7 +150,10 @@ pub async fn create_share_link(
                 params![hash_c, cam_id, event_id, start_ms, end_ms, pw_c, expires_at, max_views, created_by, now_ms],
             )?;
             Ok(conn.last_insert_rowid())
-        })?;
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Lỗi tác vụ ghi CSDL: {e}")))??;
 
     log_audit_event(
         &state.writer,
@@ -184,7 +186,10 @@ pub async fn create_share_link(
     })
 }
 
-pub fn list_share_links(state: &AppState, user: &AuthUser) -> Result<Vec<ShareLinkListItem>, AppError> {
+pub fn list_share_links(
+    state: &AppState,
+    user: &AuthUser,
+) -> Result<Vec<ShareLinkListItem>, AppError> {
     let uid = user.user_id;
     let is_admin = user.is_admin();
     state.pool.read(move |conn| {
@@ -239,12 +244,15 @@ pub async fn revoke_share_link(
         authorize_camera_action(&state.pool, user, cam_id, CameraAction::Configure)?;
     }
 
-    state
-        .writer
-        .exec_blocking(move |conn| {
+    let writer = state.writer.clone();
+    tokio::task::spawn_blocking(move || {
+        writer.exec_blocking(move |conn| {
             conn.execute("DELETE FROM share_links WHERE id = ?1", params![link_id])?;
             Ok(())
-        })?;
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Lỗi tác vụ ghi CSDL: {e}")))??;
 
     log_audit_event(
         &state.writer,
@@ -339,7 +347,9 @@ pub fn verify_share_unlocked(
             .and_then(|raw| {
                 raw.split(';').find_map(|part| {
                     let trimmed = part.trim();
-                    trimmed.strip_prefix(&format!("{cookie_key}=")).map(ToString::to_string)
+                    trimmed
+                        .strip_prefix(&format!("{cookie_key}="))
+                        .map(ToString::to_string)
                 })
             })
     });
@@ -376,7 +386,9 @@ pub async fn unlock_share_link_with_password(
     };
     if !verify_password(password, hash).await {
         state.rate_limiter.record_failure(client_ip);
-        return Err(AppError::Unauthorized("Mật khẩu liên kết không đúng".into()));
+        return Err(AppError::Unauthorized(
+            "Mật khẩu liên kết không đúng".into(),
+        ));
     }
     state.rate_limiter.clear(client_ip);
     let jwt = create_jwt(
@@ -408,4 +420,119 @@ pub async fn increment_share_view_count(state: &AppState, link_id: i64) -> Resul
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::app_config::bootstrap_system;
+    use crate::config::hardware_profile::HardwareProfile;
+    use crate::db::db_batch_writer::DbBatchWriter;
+    use crate::db::sqlite_pool::SqlitePool;
+    use crate::middlewares::auth_guard::SubjectType;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn expired_share_link_and_max_views_are_enforced_and_pruned() {
+        let dir = TempDir::new().unwrap();
+        let pool = Arc::new(SqlitePool::open(dir.path()).unwrap());
+        let writer = DbBatchWriter::start(pool.open_writer_conn().unwrap());
+        let boot = bootstrap_system(&pool, &writer, dir.path(), 18080)
+            .await
+            .unwrap();
+        let state = AppState::from_bootstrap(
+            dir.path().to_path_buf(),
+            pool,
+            writer,
+            boot,
+            HardwareProfile::detect(),
+        )
+        .unwrap();
+
+        let now_ms = unix_now_ms();
+        let cam_id: i64 = state
+            .writer
+            .exec_immediate(move |conn| {
+                let vol_id: i64 = conn.query_row(
+                    "SELECT id FROM storage_volumes LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )?;
+                conn.execute(
+                    "INSERT INTO cameras(uuid, name, ip_address, main_rtsp_url, storage_volume_id, created_at) \
+                     VALUES('u1', 'Cam1', '192.168.1.50', 'rtsp://192.168.1.50/s', ?1, ?2)",
+                    params![vol_id, now_ms],
+                )?;
+                let cid = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO recording_segments(camera_id, volume_id, stream_type, relative_path, start_time_ms, end_time_ms, duration_ms, size_bytes, video_codec, status, created_at) \
+                     VALUES(?1, ?2, 'main', 'a.mp4', 1000, 5000, 4000, 1024, 'h264', 'completed', ?3)",
+                    params![cid, vol_id, now_ms],
+                )?;
+                conn.execute(
+                    "INSERT INTO share_links(token_hash, camera_id, start_time_ms, end_time_ms, expires_at, max_views, view_count, created_by, created_at) \
+                     VALUES('expired_hash', ?1, 1000, 5000, ?2, 0, 0, 1, ?2)",
+                    params![cid, now_ms - 10_000],
+                )?;
+                Ok(cid)
+            })
+            .await
+            .unwrap();
+
+        let admin = AuthUser {
+            subject_type: SubjectType::User,
+            subject_id: 1,
+            user_id: 1,
+            username: "admin".to_string(),
+            role: "admin".to_string(),
+            client_ip: "127.0.0.1".to_string(),
+        };
+        let created = create_share_link(
+            &state,
+            &admin,
+            &CreateShareLinkRequest {
+                camera_id: cam_id,
+                event_id: None,
+                start_time_ms: 1000,
+                end_time_ms: 5000,
+                expires_in_secs: Some(3600),
+                password: None,
+                max_views: Some(1),
+            },
+            "127.0.0.1",
+        )
+        .await
+        .unwrap();
+
+        let expired_remaining: i64 = state
+            .pool
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM share_links WHERE token_hash = 'expired_hash'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(expired_remaining, 0);
+
+        // Continuation range before any view fails when max_views > 0
+        assert!(resolve_share_link_with_mode(&state, &created.token, true).is_err());
+        let resolved = resolve_share_link_with_mode(&state, &created.token, false).unwrap();
+        increment_share_view_count(&state, resolved.id)
+            .await
+            .unwrap();
+        // Second view fails atomically
+        assert!(
+            increment_share_view_count(&state, resolved.id)
+                .await
+                .is_err()
+        );
+        assert!(resolve_share_link_with_mode(&state, &created.token, false).is_err());
+        // Continuation range after 1 view still succeeds
+        assert!(resolve_share_link_with_mode(&state, &created.token, true).is_ok());
+
+        state.writer.shutdown().await;
+    }
 }

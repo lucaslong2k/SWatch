@@ -52,8 +52,12 @@ fn holder_pid(path: &Path) -> String {
 }
 
 pub fn acquire_named_lock(path: &Path, label: &str) -> Result<FileLockGuard, CliError> {
-    let mut file = open_lock_file(path)
-        .map_err(|e| CliError::general(format!("Không mở được khóa {label} {}: {e}", path.display())))?;
+    let mut file = open_lock_file(path).map_err(|e| {
+        CliError::general(format!(
+            "Không mở được khóa {label} {}: {e}",
+            path.display()
+        ))
+    })?;
     if !try_lock_exclusive(&file) {
         return Err(CliError::lock_busy(format!(
             "Một tiến trình khác đang giữ khóa {label} (PID {}): {}",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   AlertTriangle,
   ArrowUp,
@@ -61,6 +61,11 @@ export function StoragePickerPanel({ initialPath = '', onSelectEntry, onClose })
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [copiedDevice, setCopiedDevice] = useState('');
+  const copiedTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+  }, []);
 
   const loadBrowse = async (targetPath = '') => {
     setBrowseLoading(true);
@@ -144,10 +149,13 @@ export function StoragePickerPanel({ initialPath = '', onSelectEntry, onClose })
       if (ok) {
         setCopiedDevice(dev.device_path);
         pushToast(t.value('copiedCommandBtn'), 'info');
-        setTimeout(() => setCopiedDevice(''), 2000);
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = setTimeout(() => setCopiedDevice(''), 2000);
+      } else {
+        pushToast(t.value('copyFailedToast'), 'error');
       }
     } catch {
-      pushToast(t.value('copyCommandBtn'), 'error');
+      pushToast(t.value('copyFailedToast'), 'error');
     }
   };
 
@@ -180,15 +188,13 @@ export function StoragePickerPanel({ initialPath = '', onSelectEntry, onClose })
               <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
               <span class="break-words">{browseError}</span>
             </div>
-            {browseDisconnected && (
-              <button
-                type="button"
-                onClick={() => loadBrowse('')}
-                class="shrink-0 px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700 cursor-pointer"
-              >
-                {t.value('storageRefreshDevicesBtn')}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => loadBrowse(browseDisconnected ? '' : browseData?.current_path || '')}
+              class="shrink-0 px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700 cursor-pointer"
+            >
+              {browseDisconnected ? t.value('storageRefreshDevicesBtn') : t.value('retryBtn')}
+            </button>
           </div>
         )
       )}
@@ -344,8 +350,11 @@ export function StoragePickerPanel({ initialPath = '', onSelectEntry, onClose })
                 </div>
               </div>
 
-              <div class="flex items-center gap-1.5">
+              <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                 <input
+                  id="storage-picker-new-folder"
+                  name="new_folder_name"
+                  aria-label={t.value('browseNewSubfolderPlaceholder')}
                   type="text"
                   value={newFolderName}
                   placeholder={t.value('browseNewSubfolderPlaceholder')}
@@ -373,7 +382,7 @@ export function StoragePickerPanel({ initialPath = '', onSelectEntry, onClose })
                 </button>
               </div>
 
-              {browseData.directories?.length > 0 && (
+              {browseData.directories?.length > 0 ? (
                 <div class="space-y-1 max-h-40 overflow-y-auto pr-1">
                   <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
                     {t.value('browseSubfoldersTitle')}
@@ -407,6 +416,10 @@ export function StoragePickerPanel({ initialPath = '', onSelectEntry, onClose })
                       )}
                     </div>
                   ))}
+                </div>
+              ) : (
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                  {t.value('emptyStorageSubfolders')}
                 </div>
               )}
             </div>

@@ -781,4 +781,13 @@ export default {
   storageFolderSelectedExistingToast: 'Đã chọn thư mục có sẵn "{name}"',
   storageRefreshDevicesBtn: 'Làm mới ổ đĩa',
   storageLabelPrefix: 'Nhãn: {label}',
+  copyFailedToast: 'Không thể sao chép vào bộ nhớ tạm',
+  errInvalidBackupJson: 'Tệp sao lưu JSON không hợp lệ hoặc bị hỏng.',
+  loadFailedTitle: 'Không thể tải dữ liệu. Vui lòng thử lại.',
+  noStorageVolumes: 'Chưa có vùng lưu trữ nào được cấu hình.',
+  addFirstVolumeDesc: 'Chọn ổ đĩa hoặc thư mục cục bộ để bắt đầu lưu video ghi hình an toàn.',
+  thumbnailUnavailable: 'Không thể tải ảnh sự kiện.',
+  ariaDismiss: 'Đóng thông báo',
+  ariaToggleVisibility: 'Bật/tắt hiển thị',
+  emptyStorageSubfolders: 'Không có thư mục con nào trong vị trí này.',
 };

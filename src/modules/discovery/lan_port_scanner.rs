@@ -71,10 +71,11 @@ pub fn read_arp_table() -> HashMap<String, (String, Option<String>)> {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn oui_brand(oui6: &str) -> Option<&'static str> {
     match oui6 {
-        "BCAD01" | "C056E3" | "4CBD8F" | "44A642" | "E0509B" | "ACB927" | "18800C"
-        | "C40BCB" | "54C415" | "B4A382" => Some("Hikvision"),
-        "3CEF8C" | "90020A" | "08ED02" | "3CE376" | "38AF29" | "E45D51" | "A0BD1D"
-        | "E0508B" => Some("Dahua"),
+        "BCAD01" | "C056E3" | "4CBD8F" | "44A642" | "E0509B" | "ACB927" | "18800C" | "C40BCB"
+        | "54C415" | "B4A382" => Some("Hikvision"),
+        "3CEF8C" | "90020A" | "08ED02" | "3CE376" | "38AF29" | "E45D51" | "A0BD1D" | "E0508B" => {
+            Some("Dahua")
+        }
         "00408C" | "B8A44F" | "ACCC8E" => Some("Axis"),
         "E82725" | "000CAB" => Some("Bosch"),
         "001B9E" | "0009D2" | "E44CC7" => Some("Hanwha"),
@@ -453,9 +454,7 @@ pub async fn scan_host_targets(
             if open_ports.is_empty() {
                 return None;
             }
-            let rtsp_port = [554u16, 8554]
-                .into_iter()
-                .find(|p| open_ports.contains(p));
+            let rtsp_port = [554u16, 8554].into_iter().find(|p| open_ports.contains(p));
             let onvif_port = [2020u16, 5000, 80, 8000, 8080, 8899, 443]
                 .into_iter()
                 .find(|p| open_ports.contains(p));
@@ -476,9 +475,8 @@ pub async fn scan_host_targets(
                         .await;
             }
 
-            let (mac, mut brand_hint) = arp_entry
-                .map(|(m, b)| (Some(m), b))
-                .unwrap_or((None, None));
+            let (mac, mut brand_hint) =
+                arp_entry.map(|(m, b)| (Some(m), b)).unwrap_or((None, None));
             if brand_hint.is_none() && open_ports.contains(&2020) {
                 brand_hint = Some("TP-Link".to_string());
             } else if brand_hint.is_none() && open_ports.contains(&37777) {

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { RotateCcw, RotateCw, SkipForward } from 'lucide-preact';
-import { ShareLinkModal } from '../components/ShareLinkModal.jsx';
+import { LazyView } from '../components/LazyView.jsx';
 import { TimelineScrubber } from '../components/TimelineScrubber.jsx';
+
+const loadShareLinkModal = () => import('../components/ShareLinkModal.jsx');
 import {
   locale,
   playbackJumpTarget,
@@ -21,7 +23,9 @@ import {
   attemptUnmutedVideoPlay,
   dayBoundsMs,
   msToTimeInput,
+  probePlaybackVideoError,
   resolvePlayRangeForTs,
+  syncCompanionAudio,
   toLocalDateStr,
   unmuteVideoElement,
 } from '../utils/playbackHelpers.js';
@@ -48,6 +52,7 @@ export function PlaybackPage() {
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareLinks, setShareLinks] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [autoplayMuted, setAutoplayMuted] = useState(false);
   const [playerError, setPlayerError] = useState(null);
   const [forceFlacRetry, setForceFlacRetry] = useState(false);
@@ -74,8 +79,10 @@ export function PlaybackPage() {
     return { cam, tsMs, stream };
   };
 
-  useEffect(() => {
-    apiRequest('/api/v1/cameras')
+  const loadInitialCameras = () => {
+    setLoading(true);
+    setLoadError('');
+    return apiRequest('/api/v1/cameras')
       .then((res) => {
         const list = res?.items || res || [];
         setCameras(list);
@@ -101,10 +108,57 @@ export function PlaybackPage() {
           }
         }
       })
-      .catch((err) => pushToast(err.message, 'error'))
+      .catch((err) => {
+        setLoadError(err.message);
+        pushToast(err.message, 'error');
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    apiRequest('/api/v1/cameras')
+      .then((res) => {
+        if (!active) return;
+        const list = res?.items || res || [];
+        setCameras(list);
+        const urlTarget = readUrlTarget();
+        const jump = playbackJumpTarget.value;
+        const preferredCam =
+          (urlTarget.cam && list.some((c) => String(c.id) === urlTarget.cam) ? urlTarget.cam : '') ||
+          (jump?.cameraId ? String(jump.cameraId) : '');
+        const preferredTs = urlTarget.tsMs || jump?.tsMs || null;
+        const preferredStream = urlTarget.stream || jump?.streamType || '';
+        if (preferredStream) {
+          setOverrideStream(preferredStream);
+        }
+        if (preferredCam) {
+          setSelectedCamId(preferredCam);
+          if (preferredTs) {
+            setDateStr(toLocalDateStr(preferredTs));
+          }
+        } else if (list.length > 0) {
+          setSelectedCamId(String(list[0].id));
+          if (preferredTs) {
+            setDateStr(toLocalDateStr(preferredTs));
+          }
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err.message);
+        pushToast(err.message, 'error');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
     loadShareLinks();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -384,26 +438,8 @@ export function PlaybackPage() {
     !forceFlacRetry && !flacMp4Supported && isG711AudioCodec(activeSegmentAudioCodec);
 
   const syncWavAudio = (el, action) => {
-    const audioEl = wavAudioRef.current;
-    if (!audioEl || !useWavAudioFallback || !el) return;
-    if (action === 'play') {
-      if (Math.abs(audioEl.currentTime - el.currentTime) > 0.2) {
-        audioEl.currentTime = el.currentTime;
-      }
-      audioEl.playbackRate = el.playbackRate || speed;
-      audioEl.muted = el.muted;
-      audioEl.volume = el.volume;
-      audioEl.play?.().catch(() => {});
-    } else if (action === 'pause') {
-      audioEl.pause?.();
-    } else if (action === 'seek') {
-      audioEl.currentTime = el.currentTime;
-    } else if (action === 'volume') {
-      audioEl.muted = el.muted;
-      audioEl.volume = el.volume;
-    } else if (action === 'rate') {
-      audioEl.playbackRate = el.playbackRate || speed;
-    }
+    if (!useWavAudioFallback) return;
+    syncCompanionAudio(wavAudioRef.current, el, action, speed);
   };
 
   const exportFromMs = applyClockOnDay(dateStr, fromClock);
@@ -425,31 +461,16 @@ export function PlaybackPage() {
     }
     const code = e.currentTarget?.error?.code;
     const failedUrl = playVideoUrl;
-    if (hevcMayBeUnsupported) {
-      setPlayerError(t('playbackHevcUnsupportedHint'));
-      return;
+    const msg = await probePlaybackVideoError({
+      failedUrl,
+      errorCode: code,
+      hevcMayBeUnsupported,
+      isCurrentUrl: () => latestVideoUrlRef.current === failedUrl,
+      translate: t,
+    });
+    if (msg) {
+      setPlayerError(msg);
     }
-    try {
-      const resp = await fetch(failedUrl, {
-        headers: { Range: 'bytes=0-63' },
-        credentials: 'include',
-      });
-      if (latestVideoUrlRef.current !== failedUrl) return;
-      if (resp.status === 404) {
-        setPlayerError(t('playbackSegmentMissingHint'));
-        return;
-      }
-      const codecHeader = (resp.headers.get('X-SWatch-Video-Codec') || '').toLowerCase();
-      if (codecHeader === 'h265' || codecHeader === 'hevc') {
-        setPlayerError(t('playbackHevcUnsupportedHint'));
-        return;
-      }
-    } catch {
-      if (latestVideoUrlRef.current !== failedUrl) return;
-    }
-    setPlayerError(
-      t('playbackDecodeErrorHint').replace('{code}', `MEDIA_ERR_${code || 'DECODE'}`),
-    );
   };
 
   const revokeShare = async (id) => {
@@ -519,6 +540,22 @@ export function PlaybackPage() {
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          class="p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadInitialCameras}
+            class="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            {t('retryBtn')}
+          </button>
+        </div>
+      )}
 
       <div class="relative rounded-2xl overflow-hidden bg-black border border-slate-200 dark:border-emerald-950/60 shadow-sm">
         {playRange && selectedCamId ? (
@@ -646,6 +683,7 @@ export function PlaybackPage() {
               <button
                 key={zh}
                 type="button"
+                aria-pressed={zoomHours === zh}
                 onClick={() => setZoomHours(zh)}
                 class={`px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                   zoomHours === zh
@@ -663,6 +701,7 @@ export function PlaybackPage() {
               <button
                 key={spd}
                 type="button"
+                aria-pressed={speed === spd}
                 onClick={() => setSpeed(spd)}
                 class={`px-2 py-1 text-xs font-semibold cursor-pointer ${
                   speed === spd
@@ -715,16 +754,22 @@ export function PlaybackPage() {
         </div>
 
         <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <a
-            href={
-              selectedCamId
-                ? `/api/v1/recordings/${selectedCamId}/export.mp4?from=${exportFromMs}&to=${exportToMs}${streamQs}&format=mp4`
-                : '#'
-            }
-            class="h-9 flex-1 sm:flex-initial inline-flex items-center justify-center px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 shadow-sm transition"
-          >
-            ⬇ {t('exportStandardMp4Btn')}
-          </a>
+          {selectedCamId ? (
+            <a
+              href={`/api/v1/recordings/${selectedCamId}/export.mp4?from=${exportFromMs}&to=${exportToMs}${streamQs}&format=mp4`}
+              class="h-9 flex-1 sm:flex-initial inline-flex items-center justify-center px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 shadow-sm transition"
+            >
+              ⬇ {t('exportStandardMp4Btn')}
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              class="h-9 flex-1 sm:flex-initial inline-flex items-center justify-center px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white opacity-40"
+            >
+              ⬇ {t('exportStandardMp4Btn')}
+            </button>
+          )}
           <button
             type="button"
             disabled={!selectedCamId}
@@ -733,16 +778,22 @@ export function PlaybackPage() {
           >
             🔗 {t('shareLinkBtn')}
           </button>
-          <a
-            href={
-              selectedCamId
-                ? `/api/v1/recordings/${selectedCamId}/export.mp4?from=${exportFromMs}&to=${exportToMs}${streamQs}&format=fmp4`
-                : '#'
-            }
-            class="h-8 inline-flex items-center justify-center px-2.5 rounded-lg text-[11px] font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 transition"
-          >
-            {t('exportFmp4Btn')}
-          </a>
+          {selectedCamId ? (
+            <a
+              href={`/api/v1/recordings/${selectedCamId}/export.mp4?from=${exportFromMs}&to=${exportToMs}${streamQs}&format=fmp4`}
+              class="h-8 inline-flex items-center justify-center px-2.5 rounded-lg text-[11px] font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 transition"
+            >
+              {t('exportFmp4Btn')}
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              class="h-8 inline-flex items-center justify-center px-2.5 rounded-lg text-[11px] font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-40"
+            >
+              {t('exportFmp4Btn')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -781,13 +832,18 @@ export function PlaybackPage() {
       )}
 
       {showShareModal && selectedCamId && (
-        <ShareLinkModal
-          cameraId={selectedCamId}
-          cameraName={selectedCam?.name || t('cameraNumberLabel', { id: selectedCamId })}
-          fromMs={exportFromMs}
-          toMs={exportToMs}
-          onClose={() => setShowShareModal(false)}
-          onCreated={() => loadShareLinks()}
+        <LazyView
+          loader={loadShareLinkModal}
+          exportName="ShareLinkModal"
+          fallback={null}
+          componentProps={{
+            cameraId: selectedCamId,
+            cameraName: selectedCam?.name || t('cameraNumberLabel', { id: selectedCamId }),
+            fromMs: exportFromMs,
+            toMs: exportToMs,
+            onClose: () => setShowShareModal(false),
+            onCreated: () => loadShareLinks(),
+          }}
         />
       )}
     </div>

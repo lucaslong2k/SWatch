@@ -186,9 +186,8 @@ pub fn filter_system_event(
     permitted_cams: Option<&[i64]>,
     is_admin: bool,
 ) -> Option<Value> {
-    let allow_cam = |cam_id: i64| -> bool {
-        permitted_cams.is_none_or(|ids| ids.contains(&cam_id))
-    };
+    let allow_cam =
+        |cam_id: i64| -> bool { permitted_cams.is_none_or(|ids| ids.contains(&cam_id)) };
     match ev {
         SystemEvent::CameraEvent {
             event_uuid,
@@ -216,11 +215,13 @@ pub fn filter_system_event(
             "camera_id": camera_id,
             "stream_type": stream_type,
         })),
-        SystemEvent::CameraSignalLost { camera_id, reason } if allow_cam(*camera_id) => Some(json!({
-            "type": "CameraSignalLost",
-            "camera_id": camera_id,
-            "reason": reason,
-        })),
+        SystemEvent::CameraSignalLost { camera_id, reason } if allow_cam(*camera_id) => {
+            Some(json!({
+                "type": "CameraSignalLost",
+                "camera_id": camera_id,
+                "reason": reason,
+            }))
+        }
         SystemEvent::CameraStatusChanged {
             camera_id,
             status,

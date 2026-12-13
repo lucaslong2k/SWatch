@@ -175,10 +175,7 @@ fn lsblk_json_parses_mounted_unmounted_spaces_and_mount_hints() {
         .expect("formatted unmounted partition");
     assert!(formatted_unmounted.is_external);
     assert_eq!(formatted_unmounted.filesystem_type.as_deref(), Some("ext4"));
-    assert_eq!(
-        formatted_unmounted.label.as_deref(),
-        Some("NVR Backup 2TB")
-    );
+    assert_eq!(formatted_unmounted.label.as_deref(), Some("NVR Backup 2TB"));
     let mount_cmd = formatted_unmounted
         .mount_hint_command
         .as_deref()
@@ -200,7 +197,9 @@ fn lsblk_json_parses_mounted_unmounted_spaces_and_mount_hints() {
         "'/mnt/My Drive/$(rm -rf /)'"
     );
     assert_eq!(shell_single_quote("/mnt/O'Brien"), "'/mnt/O'\\''Brien'");
-    assert!(build_mount_hint_command("/dev/sde1", "sde1", Some("My Drive"), Some("ext4")).is_some());
+    assert!(
+        build_mount_hint_command("/dev/sde1", "sde1", Some("My Drive"), Some("ext4")).is_some()
+    );
     assert!(build_mount_hint_command("/dev/sde1", "sde1", None, None).is_none());
 }
 
@@ -422,10 +421,9 @@ async fn permission_denied_with_spaces_and_mid_operation_unplug_are_handled_safe
     fs::create_dir_all(&vanished_dir).unwrap();
     fs::remove_dir_all(&vanished_dir).unwrap();
 
-    let encoded_path = url::form_urlencoded::byte_serialize(
-        vanished_dir.to_string_lossy().as_bytes(),
-    )
-    .collect::<String>();
+    let encoded_path =
+        url::form_urlencoded::byte_serialize(vanished_dir.to_string_lossy().as_bytes())
+            .collect::<String>();
     let browse_resp = app
         .clone()
         .oneshot(
@@ -524,7 +522,10 @@ async fn permission_denied_with_spaces_and_mid_operation_unplug_are_handled_safe
         .unwrap();
     assert_eq!(create_mismatch.status(), StatusCode::CONFLICT);
     let create_mismatch_body = read_json(create_mismatch).await;
-    assert_eq!(create_mismatch_body["code"], ERR_STORAGE_DEVICE_DISCONNECTED);
+    assert_eq!(
+        create_mismatch_body["code"],
+        ERR_STORAGE_DEVICE_DISCONNECTED
+    );
     assert!(!live_dir.join(".swatch_volume_meta").exists());
 
     state.writer.shutdown().await;

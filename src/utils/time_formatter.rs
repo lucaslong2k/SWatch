@@ -43,7 +43,10 @@ pub fn format_iso8601_utc(unix_secs: i64) -> String {
 pub fn format_segment_date_time(unix_ms: i64) -> (String, String) {
     let secs = unix_ms / 1_000;
     let (y, m, d, hh, mm, ss, _) = utc_components(secs);
-    (format!("{y:04}-{m:02}-{d:02}"), format!("{hh:02}-{mm:02}-{ss:02}"))
+    (
+        format!("{y:04}-{m:02}-{d:02}"),
+        format!("{hh:02}-{mm:02}-{ss:02}"),
+    )
 }
 
 pub fn unix_from_utc_components(

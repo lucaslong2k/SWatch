@@ -75,9 +75,17 @@ mod tests {
             port: 8085,
         };
         let units = set.units();
-        assert!(units[0].1.contains("--data-dir /srv/swatch-data --port 8085"));
+        assert!(
+            units[0]
+                .1
+                .contains("--data-dir /srv/swatch-data --port 8085")
+        );
         assert!(units[0].1.contains("WorkingDirectory=/srv/swatch-data"));
-        assert!(units[1].1.contains("PathExists=/srv/swatch-data/staged/apply-trigger.json"));
+        assert!(
+            units[1]
+                .1
+                .contains("PathExists=/srv/swatch-data/staged/apply-trigger.json")
+        );
         assert!(units[2].1.contains("--data-dir /srv/swatch-data"));
         assert!(units.iter().all(|(_, body)| !body.contains('#')));
     }

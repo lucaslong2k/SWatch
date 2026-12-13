@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use swatch::app_state::AppState;
 use swatch::build_router;
 use swatch::cli::cli_runner::run_reset_password_command;
+use swatch::cli::cli_uninstall::run_uninstall_with_prompter;
 use swatch::cli::install_database_initializer::{DatabaseInitRequest, initialize_database};
 use swatch::cli::install_manifest::InstallManifest;
 use swatch::cli::install_port_picker::{install_port_candidates, pick_port_with};
@@ -19,7 +20,6 @@ use swatch::cli::uninstall_artifact_detector::detect_undeclared_artifacts;
 use swatch::cli::uninstall_choices::PurgeSelection;
 use swatch::cli::uninstall_paths::UninstallPaths;
 use swatch::cli::uninstall_prompter::UninstallPrompter;
-use swatch::cli::cli_uninstall::run_uninstall_with_prompter;
 use swatch::config::admin_init_mode::AdminInitMode;
 use swatch::config::app_config::bootstrap_system_with_mode;
 use swatch::config::hardware_profile::HardwareProfile;
@@ -124,7 +124,12 @@ fn undeclared_files(sandbox: &Path, manifest: &InstallManifest) -> Vec<PathBuf> 
     declared.extend(p.legacy_cleanup_paths.iter().cloned());
     declared.extend(p.lock_files.iter().cloned());
     let mut dirs = vec![p.data_dir.clone(), p.log_dir.clone()];
-    dirs.extend(manifest.storage_volumes.iter().map(|v| v.mount_path.clone()));
+    dirs.extend(
+        manifest
+            .storage_volumes
+            .iter()
+            .map(|v| v.mount_path.clone()),
+    );
     let mut all = BTreeSet::new();
     walk(sandbox, sandbox, &mut all);
     all.into_iter()
@@ -149,8 +154,10 @@ fn open_db(sandbox: &Path) -> Connection {
 }
 
 fn setting(conn: &Connection, key: &str) -> String {
-    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-        .unwrap()
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+        r.get(0)
+    })
+    .unwrap()
 }
 
 fn admin_flags(conn: &Connection) -> (i64, i64) {
@@ -239,15 +246,21 @@ fn install_declares_every_artifact_and_is_idempotent() {
     assert_eq!(fs::read_link(&p.symlink_path).unwrap(), Path::new("swatch"));
     for unit in &p.systemd_units {
         let body = fs::read_to_string(unit).unwrap();
-        assert!(!body.contains('#'), "{} không được chứa comment", unit.display());
+        assert!(
+            !body.contains('#'),
+            "{} không được chứa comment",
+            unit.display()
+        );
     }
     let service = fs::read_to_string(&p.systemd_units[0]).unwrap();
     assert!(service.contains(&format!("--port {}", manifest.server_port)));
     assert!(service.contains("Type=notify"));
     assert!(!service.contains("ReadWritePaths"));
-    assert!(fs::read_to_string(&p.systemd_units[1])
-        .unwrap()
-        .contains("PathExists=/var/lib/swatch/staged/apply-trigger.json"));
+    assert!(
+        fs::read_to_string(&p.systemd_units[1])
+            .unwrap()
+            .contains("PathExists=/var/lib/swatch/staged/apply-trigger.json")
+    );
 
     let conn = open_db(sandbox.path());
     assert_eq!(
@@ -261,14 +274,23 @@ fn install_declares_every_artifact_and_is_idempotent() {
 
     let logs = run(
         sandbox.path(),
-        &["logs", "--install", "--data-dir", data_dir(sandbox.path()).to_str().unwrap()],
+        &[
+            "logs",
+            "--install",
+            "--data-dir",
+            data_dir(sandbox.path()).to_str().unwrap(),
+        ],
     );
     assert_ok(&logs);
     assert!(stdout_of(&logs).contains("[PASS]"));
 
     let db_uuid = setting(&conn, "db_uuid");
     let hash_before: String = conn
-        .query_row("SELECT password_hash FROM users WHERE username='admin'", [], |r| r.get(0))
+        .query_row(
+            "SELECT password_hash FROM users WHERE username='admin'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     let unit_before = fs::read(&p.systemd_units[0]).unwrap();
     drop(conn);
@@ -278,15 +300,24 @@ fn install_declares_every_artifact_and_is_idempotent() {
     let manifest_again = load_manifest(sandbox.path());
     assert_eq!(manifest_again.installed_at_ms, manifest.installed_at_ms);
     assert_eq!(manifest_again.server_port, manifest.server_port);
-    assert_eq!(manifest_again.storage_volumes.len(), manifest.storage_volumes.len());
+    assert_eq!(
+        manifest_again.storage_volumes.len(),
+        manifest.storage_volumes.len()
+    );
     assert!(!manifest_again.paths.prev_binary_path.exists());
     assert_eq!(fs::read(&p.systemd_units[0]).unwrap(), unit_before);
     let conn = open_db(sandbox.path());
     assert_eq!(setting(&conn, "db_uuid"), db_uuid);
-    let users: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap();
+    let users: i64 = conn
+        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(users, 1);
     let hash_after: String = conn
-        .query_row("SELECT password_hash FROM users WHERE username='admin'", [], |r| r.get(0))
+        .query_row(
+            "SELECT password_hash FROM users WHERE username='admin'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(hash_after, hash_before);
     assert!(undeclared_files(sandbox.path(), &manifest_again).is_empty());
@@ -317,10 +348,15 @@ fn port_selection_is_synced_across_db_unit_and_manifest() {
     assert_ok(&install(sandbox.path(), &["--port", &wanted.to_string()]));
     let manifest = load_manifest(sandbox.path());
     assert_eq!(manifest.server_port, wanted);
-    assert_eq!(setting(&open_db(sandbox.path()), "server_port"), wanted.to_string());
-    assert!(fs::read_to_string(&manifest.paths.systemd_units[0])
-        .unwrap()
-        .contains(&format!("--port {wanted}")));
+    assert_eq!(
+        setting(&open_db(sandbox.path()), "server_port"),
+        wanted.to_string()
+    );
+    assert!(
+        fs::read_to_string(&manifest.paths.systemd_units[0])
+            .unwrap()
+            .contains(&format!("--port {wanted}"))
+    );
 
     let blocker = TcpListener::bind("0.0.0.0:0").unwrap();
     let busy = blocker.local_addr().unwrap().port();
@@ -361,12 +397,18 @@ fn mid_install_failure_rolls_back_every_session_change() {
     let before = snapshot(sandbox.path());
     let out = install(sandbox.path(), &[]);
     assert_eq!(code_of(&out), 1);
-    assert!(stderr_of(&out).contains("Đã hoàn tác"), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("Đã hoàn tác"),
+        "{}",
+        stderr_of(&out)
+    );
 
     let after = snapshot(sandbox.path());
     let leftovers: Vec<&String> = after.difference(&before).collect();
     assert!(
-        leftovers.iter().all(|p| p.starts_with("var") && (p.as_str() == "var" || p.starts_with("var/log"))),
+        leftovers
+            .iter()
+            .all(|p| p.starts_with("var") && (p.as_str() == "var" || p.starts_with("var/log"))),
         "chỉ nhật ký cài đặt được giữ lại: {leftovers:?}"
     );
     let log_dir = sandbox.path().join("var/log/swatch");
@@ -386,8 +428,17 @@ fn skip_deps_and_simulated_package_install_are_recorded() {
     let sandbox = TempDir::new().unwrap();
     let data = data_dir(sandbox.path());
     let with_deps = lifecycle_command(sandbox.path())
-        .env("SWATCH_LIFECYCLE_SIM_MISSING_PACKAGES", "ca-certificates,tzdata")
-        .args(["install", "--yes", "--no-start", "--data-dir", data.to_str().unwrap()])
+        .env(
+            "SWATCH_LIFECYCLE_SIM_MISSING_PACKAGES",
+            "ca-certificates,tzdata",
+        )
+        .args([
+            "install",
+            "--yes",
+            "--no-start",
+            "--data-dir",
+            data.to_str().unwrap(),
+        ])
         .output()
         .unwrap();
     assert_ok(&with_deps);
@@ -404,7 +455,10 @@ fn skip_deps_and_simulated_package_install_are_recorded() {
     let skipped = TempDir::new().unwrap();
     let skipped_data = data_dir(skipped.path());
     let out = lifecycle_command(skipped.path())
-        .env("SWATCH_LIFECYCLE_SIM_MISSING_PACKAGES", "ca-certificates,tzdata")
+        .env(
+            "SWATCH_LIFECYCLE_SIM_MISSING_PACKAGES",
+            "ca-certificates,tzdata",
+        )
         .args([
             "install",
             "--yes",
@@ -416,7 +470,11 @@ fn skip_deps_and_simulated_package_install_are_recorded() {
         .output()
         .unwrap();
     assert_ok(&out);
-    assert!(load_manifest(skipped.path()).auto_installed_packages.is_empty());
+    assert!(
+        load_manifest(skipped.path())
+            .auto_installed_packages
+            .is_empty()
+    );
     assert!(!skipped_data.join("SYSTEM_DEPS.md").exists());
 }
 
@@ -442,7 +500,11 @@ fn custom_recordings_dir_becomes_default_volume() {
     );
     let conn = open_db(sandbox.path());
     let mount: String = conn
-        .query_row("SELECT mount_path FROM storage_volumes WHERE is_default = 1", [], |r| r.get(0))
+        .query_row(
+            "SELECT mount_path FROM storage_volumes WHERE is_default = 1",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(Path::new(&mount), default_volume.mount_path);
 }
@@ -456,7 +518,11 @@ fn bootstrap_signature_is_verified_before_any_write() {
     let sums_path = work.path().join("SHA256SUMS");
     let sig_path = work.path().join("SHA256SUMS.sig");
     fs::write(&sums_path, &sums).unwrap();
-    fs::write(&sig_path, sign_ed25519_hex(SIGNING_SEED, sums.as_bytes()).unwrap()).unwrap();
+    fs::write(
+        &sig_path,
+        sign_ed25519_hex(SIGNING_SEED, sums.as_bytes()).unwrap(),
+    )
+    .unwrap();
     let pubkey = derive_public_key_hex(SIGNING_SEED).unwrap();
     let data = data_dir(sandbox.path());
 
@@ -518,14 +584,27 @@ async fn admin_password_branches_follow_tty_detection() {
     let conn = Connection::open(tty_dir.path().join("swatch.db")).unwrap();
     assert_eq!(admin_flags(&conn), (1, 0));
     let hash: String = conn
-        .query_row("SELECT password_hash FROM users WHERE username='admin'", [], |r| r.get(0))
+        .query_row(
+            "SELECT password_hash FROM users WHERE username='admin'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(verify_password(&password, &hash).await);
     drop(conn);
     for entry in fs::read_dir(tty_dir.path()).unwrap().flatten() {
-        if entry.path().is_file() && entry.path().extension().is_none_or(|e| e != "db" && e != "db-wal" && e != "db-shm") {
+        if entry.path().is_file()
+            && entry
+                .path()
+                .extension()
+                .is_none_or(|e| e != "db" && e != "db-wal" && e != "db-shm")
+        {
             let text = String::from_utf8_lossy(&fs::read(entry.path()).unwrap()).into_owned();
-            assert!(!text.contains(&password), "mật khẩu không được lộ ở {}", entry.path().display());
+            assert!(
+                !text.contains(&password),
+                "mật khẩu không được lộ ở {}",
+                entry.path().display()
+            );
         }
     }
 
@@ -548,7 +627,9 @@ async fn admin_password_branches_follow_tty_detection() {
 async fn json_response(app: &axum::Router, req: Request<Body>) -> (StatusCode, Value) {
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
-    let body = axum::body::to_bytes(resp.into_body(), 256 * 1024).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 256 * 1024)
+        .await
+        .unwrap();
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
@@ -571,7 +652,10 @@ fn get_json(uri: &str, token: &str) -> Request<Body> {
         .unwrap()
 }
 
-async fn app_with_mode(dir: &Path, mode: AdminInitMode) -> (axum::Router, Option<String>, Arc<SqlitePool>) {
+async fn app_with_mode(
+    dir: &Path,
+    mode: AdminInitMode,
+) -> (axum::Router, Option<String>, Arc<SqlitePool>) {
     let pool = Arc::new(SqlitePool::open(dir).unwrap());
     let writer = DbBatchWriter::start(pool.open_writer_conn().unwrap());
     let boot = bootstrap_system_with_mode(&pool, &writer, dir, 8080, mode)
@@ -596,7 +680,11 @@ async fn locked_admin_cannot_login_until_passwd_unlocks() {
     assert!(password.is_none());
     let (status, body) = json_response(
         &app,
-        post_json("/api/v1/auth/login", None, json!({"username":"admin","password":"AnyGuess123"})),
+        post_json(
+            "/api/v1/auth/login",
+            None,
+            json!({"username":"admin","password":"AnyGuess123"}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -608,7 +696,11 @@ async fn locked_admin_cannot_login_until_passwd_unlocks() {
     assert_eq!(fresh, "UnlockedPass99");
     let (status, body) = json_response(
         &app,
-        post_json("/api/v1/auth/login", None, json!({"username":"admin","password":"UnlockedPass99"})),
+        post_json(
+            "/api/v1/auth/login",
+            None,
+            json!({"username":"admin","password":"UnlockedPass99"}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -622,7 +714,11 @@ async fn must_change_password_blocks_api_until_changed() {
     let password = password.unwrap();
     let (status, body) = json_response(
         &app,
-        post_json("/api/v1/auth/login", None, json!({"username":"admin","password":password})),
+        post_json(
+            "/api/v1/auth/login",
+            None,
+            json!({"username":"admin","password":password}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -677,11 +773,23 @@ fn repair_rebuilds_units_symlink_and_legacy_cleanup_idempotently() {
 
     let dry = run(
         sandbox.path(),
-        &["repair", "--dry-run", "--json", "--data-dir", data.to_str().unwrap()],
+        &[
+            "repair",
+            "--dry-run",
+            "--json",
+            "--data-dir",
+            data.to_str().unwrap(),
+        ],
     );
     assert_ok(&dry);
     let plan = json_of(&dry);
-    assert!(plan["items"].as_array().unwrap().iter().any(|i| i["status"] == "would_repair"));
+    assert!(
+        plan["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["status"] == "would_repair")
+    );
     assert!(!unit.exists() && sudoers.exists());
 
     let fixed = run(
@@ -690,8 +798,15 @@ fn repair_rebuilds_units_symlink_and_legacy_cleanup_idempotently() {
     );
     assert_ok(&fixed);
     assert!(unit.is_file() && apply_path.is_file());
-    assert!(fs::read_to_string(&apply_path).unwrap().contains("PathExists="));
-    assert_eq!(fs::read_link(&manifest.paths.symlink_path).unwrap(), Path::new("swatch"));
+    assert!(
+        fs::read_to_string(&apply_path)
+            .unwrap()
+            .contains("PathExists=")
+    );
+    assert_eq!(
+        fs::read_link(&manifest.paths.symlink_path).unwrap(),
+        Path::new("swatch")
+    );
     assert!(!sudoers.exists());
 
     let again = run(
@@ -700,7 +815,13 @@ fn repair_rebuilds_units_symlink_and_legacy_cleanup_idempotently() {
     );
     assert_ok(&again);
     let report = json_of(&again);
-    assert!(report["items"].as_array().unwrap().iter().all(|i| i["status"] != "repaired"));
+    assert!(
+        report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["status"] != "repaired")
+    );
     assert!(undeclared_files(sandbox.path(), &load_manifest(sandbox.path())).is_empty());
 }
 
@@ -737,7 +858,13 @@ fn uninstall_yes_keeps_user_data_until_explicit_purge_all_leaves_zero_artifacts(
 
     let kept = run(
         sandbox.path(),
-        &["uninstall", "--yes", "--json", "--data-dir", data_dir(sandbox.path()).to_str().unwrap()],
+        &[
+            "uninstall",
+            "--yes",
+            "--json",
+            "--data-dir",
+            data_dir(sandbox.path()).to_str().unwrap(),
+        ],
     );
     assert_ok(&kept);
     let outcome = json_of(&kept);
@@ -747,17 +874,44 @@ fn uninstall_yes_keeps_user_data_until_explicit_purge_all_leaves_zero_artifacts(
     assert!(manifest.paths.systemd_units.iter().all(|u| !u.exists()));
     assert!(manifest.paths.lock_files.iter().all(|l| !l.exists()));
     for survivor in [&ext_clip, &int_clip, &media] {
-        assert!(survivor.exists(), "{} phải được giữ nguyên", survivor.display());
+        assert!(
+            survivor.exists(),
+            "{} phải được giữ nguyên",
+            survivor.display()
+        );
     }
     assert!(data_dir(sandbox.path()).join("swatch.db").exists());
-    assert!(data_dir(sandbox.path()).join("install-manifest.json").exists());
+    assert!(
+        data_dir(sandbox.path())
+            .join("install-manifest.json")
+            .exists()
+    );
     assert!(manifest.paths.log_dir.exists());
-    assert!(outcome["kept_groups"].as_array().unwrap().iter().any(|g| g == "video"));
-    assert!(outcome["kept_groups"].as_array().unwrap().iter().any(|g| g == "user"));
+    assert!(
+        outcome["kept_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g == "video")
+    );
+    assert!(
+        outcome["kept_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g == "user")
+    );
 
     let wiped = run(
         sandbox.path(),
-        &["uninstall", "--yes", "--purge-all", "--json", "--data-dir", data_dir(sandbox.path()).to_str().unwrap()],
+        &[
+            "uninstall",
+            "--yes",
+            "--purge-all",
+            "--json",
+            "--data-dir",
+            data_dir(sandbox.path()).to_str().unwrap(),
+        ],
     );
     assert_ok(&wiped);
     let outcome = json_of(&wiped);
@@ -776,29 +930,63 @@ fn purge_flags_remove_only_their_own_group() {
     let db_file = data.join("swatch.db");
     let log_file = load_manifest(sandbox.path()).install_logs[0].clone();
 
-    assert_ok(&run(sandbox.path(), &["uninstall", "--yes", "--data-dir", data_arg]));
+    assert_ok(&run(
+        sandbox.path(),
+        &["uninstall", "--yes", "--data-dir", data_arg],
+    ));
     assert!(db_file.exists() && log_file.exists() && int_clip.exists());
 
-    assert_ok(&run(sandbox.path(), &["uninstall", "--yes", "--purge-media", "--data-dir", data_arg]));
+    assert_ok(&run(
+        sandbox.path(),
+        &[
+            "uninstall",
+            "--yes",
+            "--purge-media",
+            "--data-dir",
+            data_arg,
+        ],
+    ));
     assert!(!media.exists());
     assert!(db_file.exists() && log_file.exists() && int_clip.exists() && ext_clip.exists());
 
-    assert_ok(&run(sandbox.path(), &["uninstall", "--yes", "--purge-logs", "--data-dir", data_arg]));
+    assert_ok(&run(
+        sandbox.path(),
+        &["uninstall", "--yes", "--purge-logs", "--data-dir", data_arg],
+    ));
     assert!(!log_file.exists());
     assert!(db_file.exists() && int_clip.exists() && ext_clip.exists());
 
-    assert_ok(&run(sandbox.path(), &["uninstall", "--yes", "--purge-videos", "--data-dir", data_arg]));
+    assert_ok(&run(
+        sandbox.path(),
+        &[
+            "uninstall",
+            "--yes",
+            "--purge-videos",
+            "--data-dir",
+            data_arg,
+        ],
+    ));
     assert!(!int_clip.exists() && !ext_clip.exists());
     assert!(db_file.exists());
 
     let last = run(
         sandbox.path(),
-        &["uninstall", "--yes", "--purge-db", "--json", "--data-dir", data_arg],
+        &[
+            "uninstall",
+            "--yes",
+            "--purge-db",
+            "--json",
+            "--data-dir",
+            data_arg,
+        ],
     );
     assert_ok(&last);
     assert!(!db_file.exists());
     assert!(!data.exists());
-    assert_eq!(json_of(&last)["removed_accounts"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        json_of(&last)["removed_accounts"].as_array().unwrap().len(),
+        2
+    );
 }
 
 #[test]
@@ -806,14 +994,28 @@ fn absent_external_volume_is_skipped_without_touching_root() {
     let sandbox = TempDir::new().unwrap();
     assert_ok(&install(sandbox.path(), &[]));
     let (ext_clip, _, _) = seed_user_data(sandbox.path());
-    let ext_vol = ext_clip.parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
+    let ext_vol = ext_clip
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
     let unplugged = sandbox.path().join("mnt/ext_hdd_unplugged");
     fs::rename(ext_vol.parent().unwrap(), &unplugged).unwrap();
     assert!(!ext_vol.exists());
 
     let out = run(
         sandbox.path(),
-        &["uninstall", "--yes", "--purge-all", "--json", "--data-dir", data_dir(sandbox.path()).to_str().unwrap()],
+        &[
+            "uninstall",
+            "--yes",
+            "--purge-all",
+            "--json",
+            "--data-dir",
+            data_dir(sandbox.path()).to_str().unwrap(),
+        ],
     );
     assert_ok(&out);
     let outcome = json_of(&out);
@@ -838,15 +1040,21 @@ fn undeclared_artifacts_are_detected_and_cleaned() {
     assert!(undeclared_files(sandbox.path(), &manifest).is_empty());
 
     let stray_bin = sandbox.path().join("usr/local/bin/swatch.new");
-    let stray_unit = sandbox.path().join("etc/systemd/system/swatch-extra.service");
-    let stray_conf = sandbox.path().join("etc/systemd/system/swatch.service.d/override.conf");
+    let stray_unit = sandbox
+        .path()
+        .join("etc/systemd/system/swatch-extra.service");
+    let stray_conf = sandbox
+        .path()
+        .join("etc/systemd/system/swatch.service.d/override.conf");
     fs::write(&stray_bin, "x").unwrap();
     fs::write(&stray_unit, "x").unwrap();
     fs::create_dir_all(stray_conf.parent().unwrap()).unwrap();
     fs::write(&stray_conf, "x").unwrap();
 
     let leaked = undeclared_files(sandbox.path(), &manifest);
-    assert!(leaked.contains(&stray_bin) && leaked.contains(&stray_unit) && leaked.contains(&stray_conf));
+    assert!(
+        leaked.contains(&stray_bin) && leaked.contains(&stray_unit) && leaked.contains(&stray_conf)
+    );
 
     let paths = UninstallPaths::from_manifest(manifest, true, true);
     let detected = detect_undeclared_artifacts(&paths);
@@ -856,10 +1064,23 @@ fn undeclared_artifacts_are_detected_and_cleaned() {
 
     let out = run(
         sandbox.path(),
-        &["uninstall", "--yes", "--purge-all", "--json", "--data-dir", data_dir(sandbox.path()).to_str().unwrap()],
+        &[
+            "uninstall",
+            "--yes",
+            "--purge-all",
+            "--json",
+            "--data-dir",
+            data_dir(sandbox.path()).to_str().unwrap(),
+        ],
     );
     assert_ok(&out);
-    assert!(json_of(&out)["undeclared_removed"].as_array().unwrap().len() >= 3);
+    assert!(
+        json_of(&out)["undeclared_removed"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 3
+    );
     assert_eq!(snapshot(sandbox.path()), before);
 }
 
@@ -870,7 +1091,13 @@ fn uninstall_dry_run_lists_plan_and_changes_nothing() {
     let before = snapshot(sandbox.path());
     let out = run(
         sandbox.path(),
-        &["uninstall", "--dry-run", "--purge-all", "--data-dir", data_dir(sandbox.path()).to_str().unwrap()],
+        &[
+            "uninstall",
+            "--dry-run",
+            "--purge-all",
+            "--data-dir",
+            data_dir(sandbox.path()).to_str().unwrap(),
+        ],
     );
     assert_ok(&out);
     assert!(stdout_of(&out).contains("[dry-run]"));
@@ -890,21 +1117,42 @@ fn interactive_prompts_cover_five_groups_default_no_and_show_stats() {
         questions: Vec::new(),
         answer_all: false,
     };
-    let outcome =
-        run_uninstall_with_prompter(&paths, PurgeSelection::default(), false, true, &mut prompter)
-            .unwrap();
+    let outcome = run_uninstall_with_prompter(
+        &paths,
+        PurgeSelection::default(),
+        false,
+        true,
+        &mut prompter,
+    )
+    .unwrap();
     assert_eq!(prompter.questions.len(), 7, "{:#?}", prompter.questions);
-    assert!(prompter.questions[1..].iter().all(|q| q.contains("tệp") || q.contains("swatch")));
+    assert!(
+        prompter.questions[1..]
+            .iter()
+            .all(|q| q.contains("tệp") || q.contains("swatch"))
+    );
     assert!(
         prompter
             .questions
             .iter()
             .any(|q| q.contains("swatch config backup") && q.contains("tệp"))
     );
-    assert!(prompter.questions.iter().filter(|q| q.starts_with("Video SWatch")).count() == 2);
+    assert!(
+        prompter
+            .questions
+            .iter()
+            .filter(|q| q.starts_with("Video SWatch"))
+            .count()
+            == 2
+    );
     assert!(outcome.removed_accounts.is_empty());
     assert!(!manifest.paths.binary_path.exists());
-    for survivor in [&ext_clip, &int_clip, &media, &data_dir(sandbox.path()).join("swatch.db")] {
+    for survivor in [
+        &ext_clip,
+        &int_clip,
+        &media,
+        &data_dir(sandbox.path()).join("swatch.db"),
+    ] {
         assert!(survivor.exists());
     }
 
@@ -915,7 +1163,9 @@ fn interactive_prompts_cover_five_groups_default_no_and_show_stats() {
     let purged =
         run_uninstall_with_prompter(&paths, PurgeSelection::default(), false, true, &mut yes_all)
             .unwrap();
-    assert!(purged.videos_deleted && purged.media_deleted && purged.db_deleted && purged.logs_deleted);
+    assert!(
+        purged.videos_deleted && purged.media_deleted && purged.db_deleted && purged.logs_deleted
+    );
     assert_eq!(purged.removed_accounts.len(), 2);
     for gone in [&ext_clip, &int_clip, &media] {
         assert!(!gone.exists());
@@ -958,31 +1208,30 @@ fn install_skip_deps_prints_manual_hint_lock_avoids_stray_log_and_repair_syncs_v
         .unwrap();
     assert_ok(&skipped_out);
     let report = json_of(&skipped_out);
-    assert!(
-        report["notes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|n| n.as_str().is_some_and(|s| s.contains("tzdata") && s.contains("sudo")))
-    );
+    assert!(report["notes"].as_array().unwrap().iter().any(|n| {
+        n.as_str()
+            .is_some_and(|s| s.contains("tzdata") && s.contains("sudo"))
+    }));
 
     let (ext_clip, _, _) = seed_user_data(sandbox.path());
-    let ext_vol = ext_clip.parent().unwrap().parent().unwrap().parent().unwrap();
+    let ext_vol = ext_clip
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
     let repair_out = run(
         sandbox.path(),
         &["repair", "--json", "--data-dir", data.to_str().unwrap()],
     );
     assert_ok(&repair_out);
     let repair_json = json_of(&repair_out);
-    assert!(
-        repair_json["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["item"]
-                .as_str()
-                .is_some_and(|s| s.contains(&ext_vol.display().to_string())))
-    );
+    assert!(repair_json["items"].as_array().unwrap().iter().any(|item| {
+        item["item"]
+            .as_str()
+            .is_some_and(|s| s.contains(&ext_vol.display().to_string()))
+    }));
 
     let log_dir = sandbox.path().join("var/log/swatch");
     let logs_before = fs::read_dir(&log_dir).unwrap().count();

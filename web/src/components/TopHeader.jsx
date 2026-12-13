@@ -16,8 +16,8 @@ export function TopHeader({ onOpenMobileNav }) {
   const isAdmin = user?.role === 'admin';
 
   return (
-    <header class="sticky top-0 z-20 flex items-center justify-between gap-2 px-3 sm:px-6 h-14 border-b border-slate-200 dark:border-emerald-950/60 bg-white/90 dark:bg-[#0f1713]/90 backdrop-blur">
-      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+    <header class="sticky top-0 z-20 flex items-center justify-between gap-2 px-2.5 sm:px-6 h-14 border-b border-slate-200 dark:border-emerald-950/60 bg-white/90 dark:bg-[#0f1713]/90 backdrop-blur">
+      <div class="flex items-center gap-2 min-w-0 flex-1">
         <button
           type="button"
           onClick={onOpenMobileNav}
@@ -31,7 +31,7 @@ export function TopHeader({ onOpenMobileNav }) {
         </div>
       </div>
 
-      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div class="flex items-center gap-1 sm:gap-2 shrink-0">
         <AlertModeSnoozeBar />
 
         {isAdmin && (
@@ -42,10 +42,10 @@ export function TopHeader({ onOpenMobileNav }) {
             }}
             title={t.value('backupRestoreBtn')}
             aria-label={t.value('backupRestoreBtn')}
-            class="h-9 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-lg text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 transition-colors cursor-pointer"
+            class="hidden sm:inline-flex h-9 items-center justify-center gap-1.5 px-3 rounded-lg text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 transition-colors cursor-pointer"
           >
             <Download class="w-3.5 h-3.5 shrink-0" />
-            <span class="hidden sm:inline">{t.value('backupRestoreBtn')}</span>
+            <span>{t.value('backupRestoreBtn')}</span>
           </button>
         )}
 
@@ -53,7 +53,7 @@ export function TopHeader({ onOpenMobileNav }) {
           type="button"
           onClick={toggleLocale}
           aria-label={t.value('ariaToggleLanguage')}
-          class="h-9 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+          class="h-9 inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
         >
           <Languages class="w-3.5 h-3.5 shrink-0" />
           <span>{locale.value.toUpperCase()}</span>

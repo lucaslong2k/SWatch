@@ -76,11 +76,7 @@ async fn serve_audio_pcm_socket(
         let ch = c.audio_channels.max(1);
         initial_rate = rate;
         initial_ch = ch;
-        let source_codec = c
-            .audio_codec
-            .as_ref()
-            .map(|a| a.as_str())
-            .unwrap_or("none");
+        let source_codec = c.audio_codec.as_ref().map(|a| a.as_str()).unwrap_or("none");
         if !send_audio_config(&mut socket, rate, ch, source_codec).await {
             return;
         }

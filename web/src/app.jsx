@@ -5,6 +5,7 @@ import {
   authChecked,
   authUser,
   currentPage,
+  dismissToast,
   kioskMode,
   lastOffsiteSync,
   liveEvents,
@@ -106,7 +107,7 @@ export function App() {
   }, [Boolean(shareToken), authChecked.value, authUser.value?.user?.role, currentPage.value]);
 
   useEffect(() => {
-    if (shareToken || !authUser.value) return undefined;
+    if (shareToken || !authUser.value || mustChangePassword.value) return undefined;
     const lastStorageToastAt = new Map();
     const pushStorageToastOnce = (key, msg) => {
       const now = Date.now();
@@ -185,13 +186,13 @@ export function App() {
         }
       }
     });
-  }, [Boolean(authUser.value), Boolean(shareToken)]);
+  }, [Boolean(authUser.value), Boolean(shareToken), mustChangePassword.value]);
 
   useEffect(() => {
-    if (!shareToken && authUser.value?.user?.role === 'admin') {
+    if (!shareToken && !mustChangePassword.value && authUser.value?.user?.role === 'admin') {
       refreshUpdateStatus();
     }
-  }, [authUser.value?.user?.role, Boolean(shareToken)]);
+  }, [authUser.value?.user?.role, Boolean(shareToken), mustChangePassword.value]);
 
   const localeReady = isLocaleLoaded(locale.value);
 
@@ -281,17 +282,30 @@ export function App() {
         />
       )}
 
-      <div class="fixed bottom-4 right-4 z-50 space-y-2 max-w-xs w-full pointer-events-none">
+      <div
+        role="region"
+        aria-live="polite"
+        class="fixed bottom-4 inset-x-3 sm:left-auto sm:right-4 z-50 space-y-2 sm:max-w-xs sm:w-full pointer-events-none"
+      >
         {toasts.value.map((toast) => (
           <div
             key={toast.id}
-            class={`px-4 py-2.5 rounded-xl text-xs font-semibold shadow-lg border pointer-events-auto ${
+            role={toast.kind === 'error' ? 'alert' : 'status'}
+            class={`flex items-start justify-between gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold shadow-lg border pointer-events-auto ${
               toast.kind === 'error'
                 ? 'bg-rose-600 text-white border-rose-500'
                 : 'bg-slate-900 dark:bg-emerald-900 text-white border-slate-700'
             }`}
           >
-            {toast.message}
+            <span class="min-w-0 break-words flex-1">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => dismissToast(toast.id)}
+              aria-label={t.value('ariaDismiss')}
+              class="shrink-0 opacity-75 hover:opacity-100 leading-none cursor-pointer"
+            >
+              ✕
+            </button>
           </div>
         ))}
       </div>
