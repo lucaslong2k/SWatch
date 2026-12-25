@@ -175,7 +175,7 @@ export function EventsPage() {
     <div class="space-y-4">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="text-xl font-bold text-slate-900 dark:text-white">
+          <h1 class="text-2xl sm:text-[28px] font-extrabold text-slate-900 dark:text-white">
             {t('eventsTitle')}
           </h1>
           <p class="text-xs text-slate-500 dark:text-slate-400">

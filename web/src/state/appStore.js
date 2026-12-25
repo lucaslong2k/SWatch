@@ -8,7 +8,22 @@ import {
 import { apiRequest, setMustChangePasswordHandler } from '../utils/apiClient.js';
 import { createSingleFlight } from '../utils/pollingScheduler.js';
 
-const savedTheme = localStorage.getItem('swatch_theme') || 'dark';
+const memoryStorage = new Map();
+export const safeStorage = {
+  get(key) {
+    try { return localStorage.getItem(key) ?? memoryStorage.get(key) ?? null; }
+    catch { return memoryStorage.get(key) ?? null; }
+  },
+  set(key, value) {
+    memoryStorage.set(key, value);
+    try { localStorage.setItem(key, value); } catch { /* sandboxed iframe */ }
+  },
+  remove(key) {
+    memoryStorage.delete(key);
+    try { localStorage.removeItem(key); } catch { /* sandboxed iframe */ }
+  },
+};
+const savedTheme = safeStorage.get('swatch_theme') || 'dark';
 const savedLocale = setActiveLocale(detectInitialLocale());
 ensureLocaleLoaded(savedLocale);
 
@@ -81,7 +96,7 @@ export const t = computed(() => (key, params = null) => translate(locale.value, 
 
 export function applyTheme(next) {
   theme.value = next;
-  localStorage.setItem('swatch_theme', next);
+  safeStorage.set('swatch_theme', next);
   if (next === 'dark') {
     document.documentElement.classList.add('dark');
   } else {
@@ -102,7 +117,7 @@ export async function toggleLocale() {
   }
   setActiveLocale(next);
   locale.value = next;
-  localStorage.setItem('swatch_locale', next);
+  safeStorage.set('swatch_locale', next);
 }
 
 const toastTimers = new Map();
@@ -146,7 +161,7 @@ function hasSessionHint() {
     if (hasCookie) return true;
   }
   try {
-    return localStorage.getItem('swatch_logged_in') === '1';
+    return safeStorage.get('swatch_logged_in') === '1';
   } catch {
     return false;
   }
@@ -154,14 +169,14 @@ function hasSessionHint() {
 
 export function markSessionActive() {
   try {
-    localStorage.setItem('swatch_logged_in', '1');
+    safeStorage.set('swatch_logged_in', '1');
   } catch {
   }
 }
 
 export function clearSessionHint() {
   try {
-    localStorage.removeItem('swatch_logged_in');
+    safeStorage.remove('swatch_logged_in');
   } catch {
   }
   if (typeof document !== 'undefined') {

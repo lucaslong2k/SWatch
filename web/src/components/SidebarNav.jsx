@@ -61,17 +61,17 @@ export function SidebarNav({ mobileOpen, onClose }) {
         <div class="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={onClose} />
       )}
       <aside
-        class={`fixed inset-y-0 left-0 z-40 w-64 max-w-[82vw] shrink-0 border-r border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#0f1713] flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        class={`fixed inset-y-0 left-0 z-40 w-[min(17.5rem,86vw)] shrink-0 border-r border-emerald-950/10 dark:border-emerald-300/10 bg-white/92 dark:bg-[#0c1510]/95 shadow-2xl shadow-emerald-950/20 lg:shadow-none backdrop-blur-xl flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div class="h-14 flex items-center justify-between px-4 sm:px-5 border-b border-slate-200 dark:border-emerald-950/60 shrink-0">
+        <div class="h-16 flex items-center justify-between px-4 sm:px-5 border-b border-slate-200 dark:border-emerald-950/60 shrink-0">
           <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-brand-500 text-white flex items-center justify-center font-bold shadow-sm">
+            <div class="w-10 h-10 rounded-2xl sw-primary text-white flex items-center justify-center font-extrabold tracking-tight">
               SW
             </div>
             <div class="min-w-0">
-              <div class="font-bold text-base tracking-tight text-slate-900 dark:text-white truncate">
+              <div class="font-extrabold text-[17px] tracking-tight text-slate-900 dark:text-white truncate">
                 SWatch NVR
               </div>
               <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -83,13 +83,13 @@ export function SidebarNav({ mobileOpen, onClose }) {
             type="button"
             onClick={onClose}
             aria-label={t.value('close')}
-            class="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            class="lg:hidden h-11 w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <X class="w-4 h-4" />
           </button>
         </div>
 
-        <nav class="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav class="flex-1 p-3 space-y-1.5 overflow-y-auto">
           {items.map((item) => {
             const Icon = item.icon;
             const active = currentPage.value === item.id;
@@ -100,9 +100,9 @@ export function SidebarNav({ mobileOpen, onClose }) {
                 href={href}
                 onClick={(e) => handleLinkClick(e, href, onClose)}
                 aria-current={active ? 'page' : undefined}
-                class={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                class={`w-full flex items-center gap-3 min-h-11 px-3.5 py-2.5 rounded-2xl text-sm font-semibold transition-all duration-150 ${
                   active
-                    ? 'bg-brand-500/15 text-brand-700 dark:text-brand-300'
+                    ? 'bg-gradient-to-r from-brand-500 to-brand-600 text-white shadow-lg shadow-brand-600/25'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5'
                 }`}
               >
@@ -124,7 +124,7 @@ export function SidebarNav({ mobileOpen, onClose }) {
                 showUsersModal.value = true;
                 onClose();
               }}
-              class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+              class="w-full flex items-center gap-3 min-h-11 px-3.5 py-2.5 rounded-2xl text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
             >
               <ShieldCheck class="w-4 h-4 shrink-0" />
               <span class="truncate flex-1 text-left">{t.value('navAccess')}</span>
@@ -136,7 +136,7 @@ export function SidebarNav({ mobileOpen, onClose }) {
           <button
             type="button"
             onClick={logout}
-            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+            class="w-full flex items-center gap-3 min-h-11 px-3.5 py-2.5 rounded-2xl text-sm font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
             <LogOut class="w-4 h-4 shrink-0" />
             <span>{t.value('logout')}</span>

@@ -1,3 +1,4 @@
+import { HelpHint } from '../components/HelpHint.jsx';
 import { useEffect, useState } from 'preact/hooks';
 import {
   Activity,
@@ -121,9 +122,9 @@ export function PluginsPage() {
     <div class="space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <h1 class="text-2xl sm:text-[28px] font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <Cpu class="w-5 h-5 text-emerald-500 shrink-0" />
-            <span>{t.value('pluginsPageTitle')}</span>
+            <span>{t.value('pluginsPageTitle')}</span> <HelpHint titleKey="helpPluginsTitle" bodyKey="helpPluginsBody" />
           </h1>
           <p class="text-xs text-slate-500 dark:text-slate-400">
             {t.value('pluginsPageSubtitle')}

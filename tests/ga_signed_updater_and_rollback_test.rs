@@ -997,7 +997,7 @@ fn release_packaging_public_root_docs_ci_and_three_arch_signed_bundle() {
     assert!(readme.contains("1.0.2"));
 
     let changelog = fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
-    assert!(changelog.contains("## [1.0.2]"));
+    assert!(changelog.contains("## [1.0.3]"));
 
     let workflow = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
     assert!(!workflow.contains("build-windows"));
@@ -1008,10 +1008,10 @@ fn release_packaging_public_root_docs_ci_and_three_arch_signed_bundle() {
     assert!(workflow.contains("release-sign"));
     assert!(workflow.contains("SWATCH_RELEASE_SIGNING_KEY_HEX"));
 
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.0.2");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.0.3");
     let pkg_json: Value =
         serde_json::from_str(&fs::read_to_string(root.join("web/package.json")).unwrap()).unwrap();
-    assert_eq!(pkg_json["version"], "1.0.2");
+    assert_eq!(pkg_json["version"], "1.0.3");
 
     let bundle = TempDir::new().unwrap();
     for arch in REQUIRED_ARCH_KEYS {

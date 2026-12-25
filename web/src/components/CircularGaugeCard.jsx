@@ -40,7 +40,7 @@ export function CircularGaugeCard({
   }
 
   return (
-    <div class="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] flex items-center gap-4 shadow-sm min-w-0">
+    <div class="sw-card p-4 sm:p-5 flex items-center gap-4 min-w-0">
       <div class="relative w-16 h-16 sm:w-20 sm:h-20 shrink-0 flex items-center justify-center">
         <svg viewBox="0 0 110 110" class="w-16 h-16 sm:w-20 sm:h-20 -rotate-90" aria-hidden="true">
           <circle
@@ -73,7 +73,7 @@ export function CircularGaugeCard({
       </div>
 
       <div class="min-w-0 flex-1 space-y-1.5">
-        <div class="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">
+        <div class="text-[13px] font-bold text-slate-600 dark:text-slate-300 truncate">
           {title}
         </div>
         <div class="text-xs font-medium text-slate-800 dark:text-slate-200 break-words leading-snug tabular-nums">

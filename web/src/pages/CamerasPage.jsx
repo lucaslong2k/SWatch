@@ -1,3 +1,4 @@
+import { HelpHint } from '../components/HelpHint.jsx';
 import { useEffect, useState } from 'preact/hooks';
 import {
   CalendarClock,
@@ -28,6 +29,7 @@ import {
   t,
 } from '../state/appStore.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { CameraFilterBar, cameraMatchesFilter, sharedCameraFilter } from '../components/CameraFilterBar.jsx';
 import { LazyView } from '../components/LazyView.jsx';
 import { ConfirmActionModal } from '../components/ConfirmActionModal.jsx';
 
@@ -47,6 +49,10 @@ export function CamerasPage() {
   const [confirmDeleteCam, setConfirmDeleteCam] = useState(null);
   const [deletingCam, setDeletingCam] = useState(false);
   const [expandedUrls, setExpandedUrls] = useState({});
+  const [camQuery, setCamQueryState] = useState(sharedCameraFilter.query);
+  const [statusFilter, setStatusFilterState] = useState(sharedCameraFilter.status);
+  const setCamQuery = (v) => { sharedCameraFilter.query = v; setCamQueryState(v); };
+  const setStatusFilter = (v) => { sharedCameraFilter.status = v; setStatusFilterState(v); };
 
   const canManage = ['admin', 'operator'].includes(authUser.value?.user?.role);
   const cameras = camerasList.value;
@@ -155,8 +161,8 @@ export function CamerasPage() {
     <div class="space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="text-xl font-bold text-slate-900 dark:text-white">
-            {t.value('camerasTitle')}
+          <h1 class="text-2xl sm:text-[28px] font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            {t.value('camerasTitle')} <HelpHint titleKey="helpCamerasTitle" bodyKey="helpCamerasBody" />
           </h1>
           <p class="text-xs text-slate-500 dark:text-slate-400">{t.value('camerasSubtitle')}</p>
         </div>
@@ -217,14 +223,37 @@ export function CamerasPage() {
           )}
         </div>
       ) : (
+        <>
+        {cameras.length > 1 && (
+          <CameraFilterBar
+            query={camQuery}
+            onQuery={setCamQuery}
+            statusFilter={statusFilter}
+            onStatusFilter={setStatusFilter}
+            total={cameras.length}
+            shown={cameras.filter((c) => cameraMatchesFilter(c, camQuery, statusFilter)).length}
+          />
+        )}
+        {cameras.filter((c) => cameraMatchesFilter(c, camQuery, statusFilter)).length === 0 ? (
+          <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-sm text-slate-500 dark:text-slate-400 space-y-3">
+            <div>{t.value('noMatchingCameras')}</div>
+            <button
+              type="button"
+              onClick={() => { setCamQuery(''); setStatusFilter('all'); }}
+              class="h-9 px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              {t.value('clearFiltersBtn')}
+            </button>
+          </div>
+        ) : (
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {cameras.map((cam) => {
+          {cameras.filter((c) => cameraMatchesFilter(c, camQuery, statusFilter)).map((cam) => {
             const urlsOpen = Boolean(expandedUrls[cam.id]);
             const supportsOnvifTime = Boolean(cam.onvif_xaddr || cam.sync_time_onvif);
             return (
               <div
                 key={cam.id}
-                class="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-3 min-w-0"
+                class="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-3 min-w-0 shadow-sm hover:shadow-md hover:border-emerald-500/40 transition"
               >
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
@@ -395,6 +424,8 @@ export function CamerasPage() {
             );
           })}
         </div>
+        )}
+        </>
       )}
 
       {showWizard && (

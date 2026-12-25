@@ -26,6 +26,7 @@ import {
 } from './state/appStore.js';
 import { SidebarNav } from './components/SidebarNav.jsx';
 import { TopHeader } from './components/TopHeader.jsx';
+import { MobileBottomNav } from './components/MobileBottomNav.jsx';
 import { PowerAndDiskHealthBanner } from './components/PowerAndDiskHealthBanner.jsx';
 import { LazyView } from './components/LazyView.jsx';
 import { ForcePasswordChangeModal } from './components/ForcePasswordChangeModal.jsx';
@@ -199,7 +200,7 @@ export function App() {
   if (shareToken) {
     if (!localeReady) {
       return (
-        <div class="min-h-screen flex items-center justify-center text-sm text-slate-500">
+        <div class="min-h-[100dvh] flex items-center justify-center text-sm font-semibold text-emerald-100 bg-[#08100c]">
           SWatch NVR...
         </div>
       );
@@ -215,7 +216,7 @@ export function App() {
 
   if (!authChecked.value || !localeReady) {
     return (
-      <div class="min-h-screen flex items-center justify-center text-sm text-slate-500">
+      <div class="min-h-[100dvh] flex items-center justify-center text-sm font-semibold text-emerald-100 bg-[#08100c]">
         SWatch NVR...
       </div>
     );
@@ -227,7 +228,7 @@ export function App() {
 
   if (mustChangePassword.value) {
     return (
-      <div class="min-h-screen bg-[#f3f6f4] dark:bg-[#0b110e]">
+      <div class="min-h-[100dvh]">
         <ForcePasswordChangeModal />
       </div>
     );
@@ -238,7 +239,7 @@ export function App() {
   const isKiosk = kioskMode.value;
 
   return (
-    <div class="min-h-screen flex bg-[#f3f6f4] dark:bg-[#0b110e] text-slate-900 dark:text-slate-100">
+    <div class="min-h-[100dvh] flex text-slate-900 dark:text-slate-100">
       {!isKiosk && (
         <SidebarNav mobileOpen={mobileNavOpen} onClose={() => setMobileNavOpen(false)} />
       )}
@@ -249,7 +250,7 @@ export function App() {
           class={
             isKiosk
               ? 'flex-1 p-2 sm:p-3 w-full min-w-0'
-              : 'flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto min-w-0'
+              : 'sw-main-pad flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0'
           }
         >
           {!isKiosk && <PowerAndDiskHealthBanner />}
@@ -282,6 +283,7 @@ export function App() {
         />
       )}
 
+      {!isKiosk && <MobileBottomNav />}
       <div
         role="region"
         aria-live="polite"

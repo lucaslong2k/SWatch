@@ -1,3 +1,4 @@
+import { HelpHint } from '../components/HelpHint.jsx';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { RotateCcw, RotateCw, SkipForward } from 'lucide-preact';
 import { LazyView } from '../components/LazyView.jsx';
@@ -486,8 +487,8 @@ export function PlaybackPage() {
     <div class="space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="text-xl font-bold text-slate-900 dark:text-white">
-            {t('timelineTitle')}
+          <h1 class="text-2xl sm:text-[28px] font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            {t('timelineTitle')} <HelpHint titleKey="helpPlaybackTitle" bodyKey="helpPlaybackBody" />
           </h1>
           <p class="text-xs text-slate-500 dark:text-slate-400">
             {t('timelineSubtitle')}

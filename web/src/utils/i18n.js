@@ -14,11 +14,12 @@ export function normalizeLocale(loc) {
 }
 
 export function detectInitialLocale(
-  storage = typeof globalThis !== 'undefined' ? globalThis.localStorage : null,
+  storage = undefined,
   nav = typeof globalThis !== 'undefined' ? globalThis.navigator : null,
 ) {
   try {
-    const saved = storage?.getItem?.('swatch_locale');
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const saved = store?.getItem?.('swatch_locale');
     if (saved === 'vi' || saved === 'en') {
       return saved;
     }

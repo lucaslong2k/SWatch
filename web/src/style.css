@@ -47,3 +47,81 @@ body {
   background-color: #0b110e;
   color: #e9f2ed;
 }
+
+/* v1.0.3 polish: consistent focus, motion and scrollbars without JS cost */
+:focus-visible {
+  outline: 2px solid rgb(16 185 129 / 0.65);
+  outline-offset: 2px;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+::selection {
+  background: rgb(22 128 77 / 0.28);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(100 116 139 / 0.45) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* SWatch 1.0.3 visual system */
+:root { color-scheme: light; }
+.dark { color-scheme: dark; }
+body {
+  background:
+    radial-gradient(900px 480px at 85% -10%, rgb(22 128 77 / .14), transparent 60%),
+    radial-gradient(700px 420px at -10% 110%, rgb(14 165 233 / .08), transparent 55%),
+    #eef3f0;
+  letter-spacing: -0.011em;
+}
+.dark body {
+  background:
+    radial-gradient(900px 500px at 85% -10%, rgb(34 197 94 / .15), transparent 60%),
+    radial-gradient(760px 460px at -10% 110%, rgb(2 132 199 / .10), transparent 55%),
+    #0f172a;
+}
+h1 { letter-spacing: -0.03em; }
+h2 { letter-spacing: -0.02em; }
+button, a, input, select, textarea { touch-action: manipulation; }
+@media (pointer: coarse) {
+  button, a[href], select, input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
+}
+.sw-card {
+  border-radius: 1.25rem;
+  border: 1px solid rgb(15 40 28 / .09);
+  background: rgb(255 255 255 / .88);
+  box-shadow: 0 1px 2px rgb(9 30 20 / .05), 0 12px 32px -18px rgb(9 30 20 / .28);
+  backdrop-filter: blur(10px);
+}
+.dark .sw-card {
+  border-color: rgb(110 231 183 / .13);
+  background: linear-gradient(160deg, rgb(27 35 54 / .94), rgb(18 28 38 / .96));
+  box-shadow: 0 1px 2px rgb(0 0 0 / .35), 0 18px 40px -22px rgb(0 0 0 / .8), inset 0 1px 0 rgb(255 255 255 / .04);
+}
+.sw-primary {
+  background: linear-gradient(135deg, #22c55e, #15803d);
+  box-shadow: 0 8px 20px -8px rgb(22 128 77 / .65), inset 0 1px 0 rgb(255 255 255 / .22);
+}
+.sw-primary:hover { filter: brightness(1.07); }
+@keyframes sw-pulse-dot { 0%,100% { box-shadow: 0 0 0 0 rgb(16 185 129 / .45);} 50% { box-shadow: 0 0 0 5px rgb(16 185 129 / 0);} }
+.sw-live-dot { animation: sw-pulse-dot 2s ease-in-out infinite; }
+
+/* Mobile bottom navigation safe area */
+.sw-bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
+@media (max-width: 1023px) { .sw-main-pad { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); } }

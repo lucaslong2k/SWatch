@@ -1,5 +1,6 @@
+import { HelpHint } from '../components/HelpHint.jsx';
 import { useEffect, useState } from 'preact/hooks';
-import { ArrowUpCircle, Download, Plus, RefreshCw, ShieldAlert, Video } from 'lucide-preact';
+import { ArrowUpCircle, Download, Monitor, Plus, RefreshCw, ShieldAlert, Video } from 'lucide-preact';
 import { apiRequest } from '../utils/apiClient.js';
 import { formatBitrate, formatBytes, formatMbToGb } from '../utils/formatters.js';
 import { startVisibilityAwareInterval } from '../utils/pollingScheduler.js';
@@ -94,17 +95,27 @@ export function OverviewPage() {
     <div class="space-y-6">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="text-xl font-bold text-slate-900 dark:text-white">{t.value('overviewTitle')}</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400">{t.value('overviewSubtitle')}</p>
+          <h1 class="text-2xl sm:text-[28px] font-extrabold text-slate-900 dark:text-white flex items-center gap-2">{t.value('overviewTitle')} <HelpHint titleKey="helpOverviewTitle" bodyKey="helpOverviewBody" /></h1>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">{t.value('overviewSubtitle')}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => navigate('/live')}
+            class="h-11 sw-primary inline-flex items-center gap-1.5 px-4 rounded-2xl text-xs font-bold text-white cursor-pointer">
+            <Monitor class="w-4 h-4" /><span>{t.value('navLiveView')}</span>
+          </button>
+          {canManage && (
+            <button type="button" onClick={() => navigate('/cameras?add=1')}
+              class="h-11 inline-flex items-center gap-1.5 px-4 rounded-2xl text-xs font-bold border border-emerald-600/40 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 cursor-pointer">
+              <Plus class="w-4 h-4" /><span>{t.value('addCameraWizard')}</span>
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
               onClick={() => {
                 showBackupModal.value = true;
               }}
-              class="sm:hidden h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-brand-500 text-white cursor-pointer"
+              class="sm:hidden h-11 sw-primary inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold bg-brand-500 text-white cursor-pointer"
             >
               <Download class="w-3.5 h-3.5" />
               <span>{t.value('backupRestoreBtn')}</span>
@@ -113,7 +124,7 @@ export function OverviewPage() {
           <button
             type="button"
             onClick={refreshOverview}
-            class="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a15] cursor-pointer"
+            class="h-11 inline-flex items-center gap-1.5 px-4 rounded-2xl text-xs font-bold border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a15] cursor-pointer"
           >
             <RefreshCw class="w-3.5 h-3.5" />
             <span>{t.value('refresh')}</span>
@@ -250,7 +261,7 @@ export function OverviewPage() {
         />
       </div>
 
-      <div class="p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-3">
+      <div class="sw-card p-4 sm:p-6 space-y-4">
         <h2 class="font-bold text-sm text-slate-900 dark:text-white">{t.value('camerasOnline')}</h2>
         {cameras.length === 0 ? (
           <div class="p-6 rounded-xl border border-dashed border-slate-300 dark:border-emerald-950/70 text-center space-y-2.5">
@@ -272,7 +283,7 @@ export function OverviewPage() {
                 <button
                   type="button"
                   onClick={() => navigate('/cameras?add=1')}
-                  class="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 transition cursor-pointer"
+                  class="h-11 sw-primary inline-flex items-center gap-1.5 px-5 rounded-2xl text-xs font-bold text-white hover:bg-brand-600 transition cursor-pointer"
                 >
                   <Plus class="w-4 h-4" />
                   <span>{t.value('addFirstCameraBtn')}</span>
@@ -282,14 +293,27 @@ export function OverviewPage() {
           </div>
         ) : (
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {cameras.map((cam) => (
+            {[...cameras]
+              .sort((a, b) => {
+                const rank = (c) =>
+                  c.status === 'recording' || c.status === 'online' ? 1 : 0;
+                return rank(a) - rank(b) || String(a.name).localeCompare(String(b.name));
+              })
+              .map((cam) => (
               <button
                 key={cam.id}
                 type="button"
                 onClick={() => navigate(`/live?cam=${cam.id}`)}
-                class="w-full text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 hover:bg-emerald-500/[0.04] focus:outline-none focus:ring-2 focus:ring-emerald-500/40 transition flex items-center justify-between gap-3 cursor-pointer"
+                class="w-full min-h-[72px] text-left p-3.5 rounded-2xl border border-slate-200/80 dark:border-emerald-300/10 bg-white/60 dark:bg-white/[0.03] shadow-sm hover:shadow-lg hover:-translate-y-0.5 hover:border-emerald-500/60 hover:bg-emerald-500/[0.05] focus:outline-none focus:ring-2 focus:ring-emerald-500/40 transition flex items-center justify-between gap-3 cursor-pointer"
               >
-                <div class="min-w-0">
+                <img
+                  src={`/api/v1/streams/${cam.id}/snapshot.jpg`}
+                  alt={t.value('snapshotThumbAlt')}
+                  loading="lazy"
+                  class="w-24 aspect-video object-cover rounded-xl ring-1 ring-black/10 dark:ring-white/10 bg-slate-200 dark:bg-slate-800 shrink-0 hidden sm:block"
+                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                />
+                <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2">
                     <span class="font-semibold text-sm truncate">{cam.name}</span>
                     <StatusBadge status={cam.status} />
@@ -319,7 +343,7 @@ export function OverviewPage() {
         )}
       </div>
 
-      <div class="p-5 rounded-2xl border border-slate-200 dark:border-emerald-950/60 bg-white dark:bg-[#111a15] space-y-3">
+      <div class="sw-card p-4 sm:p-6 space-y-4">
         <h2 class="font-bold text-sm text-slate-900 dark:text-white">
           {t.value('storageVolumesTitle')}
         </h2>
@@ -334,7 +358,7 @@ export function OverviewPage() {
               <button
                 type="button"
                 onClick={() => navigate('/storage')}
-                class="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold bg-brand-500 text-white hover:bg-brand-600 cursor-pointer"
+                class="h-11 sw-primary inline-flex items-center gap-1.5 px-4 rounded-2xl text-xs font-bold text-white hover:bg-brand-600 cursor-pointer"
               >
                 {t.value('addVolume')}
               </button>

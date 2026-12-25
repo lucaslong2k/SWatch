@@ -1,4 +1,4 @@
-# SWatch NVR Core (`v1.0.2`)
+# SWatch NVR Core (`v1.0.3`)
 
 **SWatch** là hệ thống đầu ghi hình **NVR / VMS tự lưu trữ viết 100% Pure Rust**, đóng gói thành **1 tệp thực thi Linux duy nhất** (nhúng sẵn giao diện Web SPA Preact nén `.gz`, **0 FFmpeg**, **0 OpenCV**, **0 OpenSSL**). Thiết kế dành cho cả phần cứng tận dụng (`1 CPU / 1 GB RAM`) lẫn máy chủ đa nhân với lõi ghi hình **100% Zero-Transcode Passthrough**, chịu mất điện đột ngột (**Micro-fMP4 + Crash Recovery**) và vận hành **CLI-first chuẩn Unix**.
 

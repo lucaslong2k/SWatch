@@ -11,9 +11,7 @@ const DEFAULT_PROFILE = {
 };
 
 export function loadLiveLayoutProfile() {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return { ...DEFAULT_PROFILE };
-  }
+  if (typeof window === 'undefined') return { ...DEFAULT_PROFILE };
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
@@ -41,7 +39,7 @@ export function saveLiveLayoutProfile({
   kiosk = false,
   userPinnedLayout = false,
 }) {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (typeof window === 'undefined') return;
   try {
     const payload = {
       layout: ALLOWED_LAYOUTS.has(layout) ? layout : '2x2',

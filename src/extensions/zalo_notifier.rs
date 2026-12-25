@@ -6,6 +6,9 @@ use base64::engine::general_purpose::STANDARD as B64;
 use http::Method;
 use serde_json::{Value, json};
 
+use bytes::Bytes;
+
+use crate::modules::streaming::snapshot_service::validated_alert_jpeg;
 use crate::utils::api_response::AppError;
 use crate::utils::http_client::send_http_request;
 use crate::utils::ssrf_guard::validate_outbound_service_url;
@@ -118,6 +121,12 @@ impl ZaloNotifier {
         alert: &DispatchAlertPayload,
         jpeg_bytes: Option<&[u8]>,
     ) -> Result<(), AppError> {
+        // Final quality gate: a broken/grey photo degrades to text-only.
+        let validated_photo = match jpeg_bytes.filter(|b| !b.is_empty()) {
+            Some(bytes) => validated_alert_jpeg(Bytes::copy_from_slice(bytes)).await,
+            None => None,
+        };
+        let jpeg_bytes = validated_photo.as_deref();
         let text = format!(
             "{}\n[{}]\n{}",
             alert.title, alert.camera_name, alert.message

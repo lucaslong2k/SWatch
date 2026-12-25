@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { locale } from '../state/appStore.js';
 import { translate } from '../utils/i18n.js';
 import { downloadCameraSnapshot } from '../utils/snapshotHelper.js';
+import { enterFullscreen, watchFullscreenExit } from '../utils/fullscreen.js';
 import { PushToTalkButton } from './PushToTalkButton.jsx';
 
 export function WhepVideoPlayer({
@@ -18,6 +19,12 @@ export function WhepVideoPlayer({
 }) {
   const t = (k) => translate(locale.value, k);
   const videoRef = useRef(null);
+  const rootRef = useRef(null);
+  const handleFullscreen = async () => {
+    watchFullscreenExit();
+    const entered = await enterFullscreen(rootRef.current);
+    if (!entered) onExpand?.(camera.id);
+  };
   const [activeStream, setActiveStream] = useState(
     stream === 'main' || !camera.sub_rtsp_url ? 'main' : 'sub',
   );
@@ -132,7 +139,7 @@ export function WhepVideoPlayer({
   }, [camera.id, activeStream]);
 
   return (
-    <div class="group relative bg-black rounded-xl overflow-hidden border border-slate-200 dark:border-emerald-950/60 shadow-sm flex flex-col">
+    <div ref={rootRef} class="group relative bg-black rounded-xl overflow-hidden border border-slate-200 dark:border-emerald-950/60 shadow-sm flex flex-col">
       <div class="relative aspect-video w-full bg-slate-950 flex items-center justify-center overflow-hidden">
         <video
           ref={videoRef}
@@ -212,17 +219,15 @@ export function WhepVideoPlayer({
               PTZ
             </button>
           )}
-          {onExpand && (
-            <button
-              type="button"
-              onClick={() => onExpand(camera.id)}
-              title={t('fullscreenBtn')}
-              aria-label={t('fullscreenBtn')}
-              class="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-medium transition cursor-pointer"
-            >
-              ⛶
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleFullscreen}
+            title={t('fullscreenBtn')}
+            aria-label={`${t('fullscreenBtn')}: ${camera.name}`}
+            class="min-w-9 h-8 px-2.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-sm font-bold transition cursor-pointer shadow"
+          >
+            ⛶
+          </button>
         </div>
       </div>
     </div>

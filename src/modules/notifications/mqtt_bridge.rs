@@ -13,7 +13,7 @@ use crate::modules::plugins::plugin_store::{
     list_enabled_plugins_decrypted, update_plugin_runtime_status,
 };
 use crate::modules::storage::storage_pool::check_volume_health;
-use crate::modules::streaming::snapshot_service::fetch_camera_snapshot;
+use crate::modules::streaming::snapshot_service::fetch_validated_camera_snapshot;
 use crate::utils::api_response::AppError;
 use crate::utils::mqtt_codec::{
     MqttConnectParams, MqttPacket, MqttStream, connect_mqtt_transport, encode_connect_packet,
@@ -741,7 +741,7 @@ async fn run_mqtt_session(state: &AppState, cfg: &MqttBridgeSettings) -> Result<
                                 .write_all(&encode_publish_packet(&motion_topic, b"ON", false, 0, None)?)
                                 .await?;
                         }
-                        if let Ok(jpeg) = fetch_camera_snapshot(state, camera_id).await {
+                        if let Some(jpeg) = fetch_validated_camera_snapshot(state, camera_id).await {
                             let snap_topic = format!("{}/cameras/{camera_id}/snapshot", cfg.topic_prefix);
                             if let Ok(pkt) = encode_publish_packet(&snap_topic, &jpeg, false, 0, None) {
                                 let _ = stream.write_all(&pkt).await;

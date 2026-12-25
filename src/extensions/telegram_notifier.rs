@@ -5,6 +5,9 @@ use http::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use bytes::Bytes;
+
+use crate::modules::streaming::snapshot_service::validated_alert_jpeg;
 use crate::utils::api_response::AppError;
 use crate::utils::http_client::{
     build_multipart_form_body, escape_html_caption, send_http_request,
@@ -15,6 +18,10 @@ use super::notifier_trait::{DispatchAlertPayload, NotificationChannel};
 
 const TELEGRAM_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_TELEGRAM_CLIP_BYTES: usize = 12 * 1024 * 1024;
+/// Error prefix marking that the photo/text leg already reached Telegram and
+/// only the video leg failed. Callers must not retry the whole alert, or the
+/// photo would be delivered again.
+pub const PARTIAL_DELIVERY_PREFIX: &str = "partial_delivery:";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct TelegramChannelConfig {
@@ -84,6 +91,12 @@ impl TelegramNotifier {
         jpeg_bytes: Option<&[u8]>,
         mp4_clip: Option<&[u8]>,
     ) -> Result<(), AppError> {
+        // Final quality gate: a broken/grey photo degrades to text-only.
+        let validated_photo = match jpeg_bytes.filter(|b| !b.is_empty()) {
+            Some(bytes) => validated_alert_jpeg(Bytes::copy_from_slice(bytes)).await,
+            None => None,
+        };
+        let jpeg_bytes = validated_photo.as_deref();
         let (parse_mode, caption) = self.build_caption(alert);
         let thread_str = self.cfg.message_thread_id.map(|id| id.to_string());
         let token = self.cfg.bot_token.trim();
@@ -147,15 +160,38 @@ impl TelegramNotifier {
                 &fields,
                 Some(("video", "evidence.mp4", "video/mp4", clip)),
             );
-            let resp = send_http_request(
-                Method::POST,
-                &url,
-                &[("content-type".to_string(), ct)],
-                body,
-                TELEGRAM_TIMEOUT,
-            )
-            .await?;
-            check_telegram_response("sendVideo", resp.status, &resp.body)?;
+            // Retry only the video leg: the photo/text above already landed,
+            // so a whole-alert retry would duplicate it.
+            let mut last_err: Option<AppError> = None;
+            for attempt in 0..3u8 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                match send_http_request(
+                    Method::POST,
+                    &url,
+                    &[("content-type".to_string(), ct.clone())],
+                    body.clone(),
+                    TELEGRAM_TIMEOUT,
+                )
+                .await
+                {
+                    Ok(resp) => match check_telegram_response("sendVideo", resp.status, &resp.body)
+                    {
+                        Ok(()) => {
+                            last_err = None;
+                            break;
+                        }
+                        Err(e) => last_err = Some(e),
+                    },
+                    Err(e) => last_err = Some(e),
+                }
+            }
+            if let Some(e) = last_err {
+                return Err(AppError::BadGateway(format!(
+                    "{PARTIAL_DELIVERY_PREFIX} ảnh/chữ đã gửi, video thất bại: {e}"
+                )));
+            }
         }
 
         Ok(())

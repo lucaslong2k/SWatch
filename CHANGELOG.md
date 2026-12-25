@@ -2,6 +2,18 @@
 
 Ghi chú chi tiết từng bản phát hành được đính kèm trực tiếp trên mỗi **GitHub Release & Git Tag** tại [Releases](https://github.com/lucaslong24/SWatch/releases). Tệp này lưu tóm tắt ngắn gọn các mốc phát hành chính theo [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-25
+
+Bản **1.0.3** sửa lỗi ảnh snapshot xám đều gửi qua Telegram/thông báo và cải tiến thao tác giao diện Web.
+
+### Fixed
+- **Snapshot MJPEG không còn lấy mù khung đầu tiên** (`src/modules/streaming/snapshot_service.rs`): một số camera TP-Link/Tapo (`stream8`) phát khung đầu xám đều (chưa phơi sáng) hoặc lệch màu cyan (hỏng một phần) dù luồng chính vẫn rõ. SWatch nay kiểm tra tối đa 5 khung: giải mã JPEG kiểm chứng (`zune-jpeg`), loại khung lỗi giải mã, khung xám/đen/trắng đều (độ lệch chuẩn độ sáng quá thấp) và khung lệch màu bất thường, chọn khung đạt đầu tiên; nếu không khung nào đạt thì dùng khung điểm cao nhất thay vì ảnh xám, chỉ lỗi khi không khung nào giải mã được.
+
+- **Ảnh cảnh báo không còn gửi thumbnail cũ hỏng** (`notification_dispatcher.rs`, `mqtt_bridge.rs`, `telegram_notifier.rs`, `webhook_channel.rs`, `zalo_notifier.rs`): thumbnail sự kiện đã lưu trên đĩa nay phải qua cùng kiểm chứng giải mã + chất lượng khung hình như snapshot mới; ảnh xám đều, lệch màu hoặc lỗi giải mã bị bỏ và chụp snapshot mới đã kiểm chứng thay thế. Mọi đường gửi ảnh cảnh báo (Telegram, Discord, Zalo, webhook, MQTT, đồng bộ cloud và gửi thử kênh) đều qua cổng chất lượng này; không có ảnh đạt thì gửi cảnh báo dạng chữ thay vì ảnh hỏng.
+
+### Changed
+- **Giao diện Web tiện thao tác hơn** (`web/src/**`): thanh tìm kiếm + lọc trạng thái camera (tất cả/trực tuyến/ngoại tuyến) ở Live View và trang Camera kèm trạng thái rỗng có nút xoá bộ lọc; phím `F` bật/tắt Kiosk toàn màn hình ở Live View; Tổng quan hiện ảnh chụp nhanh từng camera và xếp camera lỗi/ngoại tuyến lên trước; polish nhất quán viền focus, bóng thẻ, hover, thanh cuộn và tôn trọng `prefers-reduced-motion`. Song ngữ `VI/EN` đầy đủ cho khóa mới.
+
 ## [1.0.2] - 2026-12-13
 
 Bản phát hành ổn định **1.0.2** tập trung vào song ngữ đầy đủ `VI/EN`, trình chọn ổ đĩa trực quan, cứng hóa bảo mật & CLI listener, tối ưu hiệu năng cho phần cứng `1 CPU / 1 GB RAM` và hoàn thiện trải nghiệm giao diện Web SPA.

@@ -26,14 +26,36 @@ fn ensure_operator_or_admin(user: &AuthUser) -> Result<(), AppError> {
 }
 
 fn synthetic_test_jpeg() -> Vec<u8> {
-    let mut rgb = vec![16u8; 32 * 32 * 3];
-    for p in rgb.as_chunks_mut::<3>().0 {
-        p[1] = 160; // green indicator tile
+    // A gradient scene, not a solid tile: the alert quality gate rejects
+    // uniform frames, and the test photo must pass it like a real snapshot.
+    let (w, h) = (64usize, 48usize);
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            rgb.extend_from_slice(&[((x * 255) / w) as u8, ((y * 255) / h) as u8, 128]);
+        }
     }
     let mut out = Vec::new();
     let enc = jpeg_encoder::Encoder::new(&mut out, 85);
-    let _ = enc.encode(&rgb, 32, 32, jpeg_encoder::ColorType::Rgb);
+    let _ = enc.encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::synthetic_test_jpeg;
+    use crate::modules::streaming::snapshot_service::validated_alert_jpeg;
+    use bytes::Bytes;
+
+    #[tokio::test]
+    async fn synthetic_test_photo_passes_alert_quality_gate() {
+        let jpeg = synthetic_test_jpeg();
+        assert!(!jpeg.is_empty());
+        assert!(
+            validated_alert_jpeg(Bytes::from(jpeg)).await.is_some(),
+            "test-channel photo must not degrade to text-only"
+        );
+    }
 }
 
 pub async fn handle_list_channels(

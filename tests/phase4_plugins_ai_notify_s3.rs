@@ -82,11 +82,16 @@ async fn send_json(
 }
 
 fn make_red_jpeg(width: usize, height: usize) -> Vec<u8> {
+    // Gradient scene: a solid-colour frame is (correctly) rejected by the
+    // alert snapshot quality gate, so fixtures must look like a real scene.
     let mut rgb = Vec::with_capacity(width * height * 3);
-    for _ in 0..(width * height) {
-        rgb.push(230);
-        rgb.push(20);
-        rgb.push(20);
+    for y in 0..height {
+        for x in 0..width {
+            let base = 50 + (x + y) * 140 / (width + height).max(1);
+            rgb.push((base + 10) as u8);
+            rgb.push(base as u8);
+            rgb.push((base - 10) as u8);
+        }
     }
     let mut encoded = Vec::new();
     let encoder = Encoder::new(&mut encoded, 90);

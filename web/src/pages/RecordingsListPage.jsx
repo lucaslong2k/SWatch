@@ -1,3 +1,4 @@
+import { HelpHint } from '../components/HelpHint.jsx';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import {
   Calendar,
@@ -236,7 +237,7 @@ export function RecordingsListPage() {
     <div class="space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="text-xl font-bold text-slate-900 dark:text-white">{t.value('recordingsTitle')}</h1>
+          <h1 class="text-2xl sm:text-[28px] font-extrabold text-slate-900 dark:text-white flex items-center gap-2">{t.value('recordingsTitle')} <HelpHint titleKey="helpRecordingsTitle" bodyKey="helpRecordingsBody" /></h1>
           <p class="text-xs text-slate-500 dark:text-slate-400">{t.value('recordingsSubtitle')}</p>
         </div>
         <button

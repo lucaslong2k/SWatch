@@ -14,13 +14,17 @@ use crate::events::system_event::SystemEvent;
 use crate::extensions::notifier_trait::DispatchAlertPayload;
 use crate::extensions::offsite_uploader_trait::OffsiteEvidenceUploader;
 use crate::extensions::s3_evidence_uploader::S3EvidenceUploader;
-use crate::extensions::telegram_notifier::{MAX_TELEGRAM_CLIP_BYTES, TelegramNotifier};
+use crate::extensions::telegram_notifier::{
+    MAX_TELEGRAM_CLIP_BYTES, PARTIAL_DELIVERY_PREFIX, TelegramNotifier,
+};
 use crate::extensions::webhook_channel::WebhookChannel;
 use crate::extensions::zalo_notifier::ZaloNotifier;
 use crate::modules::playback::fragment_stream_splicer::{build_splice_plan, stream_spliced_plan};
 use crate::modules::playback::virtual_mp4_splicer::splice_clip_bytes_bounded;
 use crate::modules::plugins::plugin_store::list_enabled_plugins_decrypted;
-use crate::modules::streaming::snapshot_service::fetch_camera_snapshot;
+use crate::modules::streaming::snapshot_service::{
+    fetch_validated_camera_snapshot, validated_alert_jpeg,
+};
 use crate::utils::api_response::AppError;
 use crate::utils::path_validator::resolve_inside_base;
 use crate::utils::time_formatter::{format_segment_date_time, unix_now_ms};
@@ -107,6 +111,8 @@ pub async fn deliver_to_single_channel(
         };
         match res {
             Ok(()) => return Ok(()),
+            // Photo/text already delivered; retrying would duplicate it.
+            Err(e) if e.to_string().starts_with(PARTIAL_DELIVERY_PREFIX) => return Err(e),
             Err(e) => last_err = Some(e),
         }
     }
@@ -141,6 +147,10 @@ fn load_event_dispatch_row(state: &AppState, event_id: i64) -> Result<EventDispa
     })
 }
 
+/// Stored thumbnails predate the snapshot quality checks, so a grey or
+/// colour-shifted frame may already sit on disk. Only reuse a thumbnail
+/// that passes the alert quality gate; otherwise fetch a fresh validated
+/// snapshot, and return `None` (text-only alert) when neither is usable.
 async fn resolve_redacted_event_snapshot(
     state: &AppState,
     camera_id: i64,
@@ -149,11 +159,11 @@ async fn resolve_redacted_event_snapshot(
     if let Some(rel) = thumb_rel
         && let Ok(abs) = resolve_inside_base(&state.data_dir, rel)
         && let Ok(bytes) = tokio::fs::read(abs).await
-        && !bytes.is_empty()
+        && let Some(valid) = validated_alert_jpeg(Bytes::from(bytes)).await
     {
-        return Some(Bytes::from(bytes));
+        return Some(valid);
     }
-    fetch_camera_snapshot(state, camera_id).await.ok()
+    fetch_validated_camera_snapshot(state, camera_id).await
 }
 
 pub async fn dispatch_event_by_id(state: &AppState, event_id: i64) {

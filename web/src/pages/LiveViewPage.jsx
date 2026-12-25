@@ -1,6 +1,8 @@
+import { HelpHint } from '../components/HelpHint.jsx';
 import { useEffect, useState } from 'preact/hooks';
 import { Plus, Video } from 'lucide-preact';
 import { MultiCamGrid } from '../components/MultiCamGrid.jsx';
+import { CameraFilterBar, cameraMatchesFilter, sharedCameraFilter } from '../components/CameraFilterBar.jsx';
 import { PtzJoystickPad } from '../components/PtzJoystickPad.jsx';
 import {
   authUser,
@@ -17,6 +19,7 @@ import { translate } from '../utils/i18n.js';
 import { loadLiveLayoutProfile, saveLiveLayoutProfile } from '../utils/kioskProfile.js';
 import { createSingleFlight, startVisibilityAwareInterval } from '../utils/pollingScheduler.js';
 import { navigate, replaceRouteQuery, routeQuery } from '../utils/router.js';
+import { enterFullscreen, exitFullscreen, watchFullscreenExit } from '../utils/fullscreen.js';
 
 function parseCamQueryParam(queryObj) {
   const raw = queryObj?.cam;
@@ -45,6 +48,10 @@ export function LiveViewPage() {
   const [ptzCam, setPtzCam] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [camQuery, setCamQueryState] = useState(sharedCameraFilter.query);
+  const [statusFilter, setStatusFilterState] = useState(sharedCameraFilter.status);
+  const setCamQuery = (v) => { sharedCameraFilter.query = v; setCamQueryState(v); };
+  const setStatusFilter = (v) => { sharedCameraFilter.status = v; setStatusFilterState(v); };
   const canManage = ['admin', 'operator'].includes(authUser.value?.user?.role);
   const cameras = camerasList.value || [];
   const whepAvailable = Boolean(overviewData.value?.go2rtc_whep_available);
@@ -118,30 +125,40 @@ export function LiveViewPage() {
 
   useEffect(() => {
     const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (!typing && (e.key === 'f' || e.key === 'F')) {
+        toggleKioskRef.current?.();
+        return;
+      }
       if (e.key === 'Escape' && kioskMode.value) {
         kioskMode.value = false;
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
-        }
+        exitFullscreen();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const toggleKioskRef = { current: null };
   const toggleKiosk = () => {
     const next = !kioskMode.value;
     kioskMode.value = next;
+    watchFullscreenExit();
     if (next) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+      enterFullscreen(document.documentElement);
+    } else {
+      exitFullscreen();
     }
   };
 
+  toggleKioskRef.current = toggleKiosk;
+  const filteredCameras = cameras.filter((c) =>
+    cameraMatchesFilter(c, camQuery, statusFilter),
+  );
   const visibleCameras = expandedCamId
     ? cameras.filter((c) => c.id === expandedCamId)
-    : cameras;
+    : filteredCameras;
   const smartAutoLayout =
     cameras.length <= 1 ? '1x1' : cameras.length <= 4 ? '2x2' : '3x3';
   const activeLayout = expandedCamId
@@ -155,8 +172,8 @@ export function LiveViewPage() {
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         {!kioskMode.value && (
           <div class="min-w-0">
-            <h1 class="text-xl font-bold text-slate-900 dark:text-white truncate">
-              {t('liveTitle')}
+            <h1 class="text-2xl sm:text-[28px] font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              {t('liveTitle')} <HelpHint titleKey="helpLiveTitle" bodyKey="helpLiveBody" />
             </h1>
             <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
               {t('liveSubtitle')}
@@ -248,6 +265,17 @@ export function LiveViewPage() {
         </div>
       </div>
 
+      {!kioskMode.value && cameras.length > 1 && !expandedCamId && (
+        <CameraFilterBar
+          query={camQuery}
+          onQuery={setCamQuery}
+          statusFilter={statusFilter}
+          onStatusFilter={setStatusFilter}
+          total={cameras.length}
+          shown={filteredCameras.length}
+        />
+      )}
+
       {loadError && cameras.length === 0 ? (
         <div
           role="alert"
@@ -295,8 +323,20 @@ export function LiveViewPage() {
           )}
         </div>
       ) : visibleCameras.length === 0 ? (
-        <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400">
-          {t('cameraNoLiveAccess')}
+        <div class="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-emerald-950/60 text-center text-sm text-slate-500 dark:text-slate-400 space-y-3">
+          <div>{expandedCamId ? t('cameraNoLiveAccess') : t('noMatchingCameras')}</div>
+          {!expandedCamId && (
+            <button
+              type="button"
+              onClick={() => {
+                setCamQuery('');
+                setStatusFilter('all');
+              }}
+              class="h-9 px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              {t('clearFiltersBtn')}
+            </button>
+          )}
         </div>
       ) : (
         <MultiCamGrid
