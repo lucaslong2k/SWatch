@@ -41,23 +41,6 @@ fn synthetic_test_jpeg() -> Vec<u8> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::synthetic_test_jpeg;
-    use crate::modules::streaming::snapshot_service::validated_alert_jpeg;
-    use bytes::Bytes;
-
-    #[tokio::test]
-    async fn synthetic_test_photo_passes_alert_quality_gate() {
-        let jpeg = synthetic_test_jpeg();
-        assert!(!jpeg.is_empty());
-        assert!(
-            validated_alert_jpeg(Bytes::from(jpeg)).await.is_some(),
-            "test-channel photo must not degrade to text-only"
-        );
-    }
-}
-
 pub async fn handle_list_channels(
     State(state): State<AppState>,
     user: AuthUser,
@@ -167,4 +150,21 @@ pub async fn handle_delete_rule(
     ensure_operator_or_admin(&user)?;
     delete_alert_rule(&state, &user, id).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::synthetic_test_jpeg;
+    use crate::modules::streaming::snapshot_service::validated_alert_jpeg;
+    use bytes::Bytes;
+
+    #[tokio::test]
+    async fn synthetic_test_photo_passes_alert_quality_gate() {
+        let jpeg = synthetic_test_jpeg();
+        assert!(!jpeg.is_empty());
+        assert!(
+            validated_alert_jpeg(Bytes::from(jpeg)).await.is_some(),
+            "test-channel photo must not degrade to text-only"
+        );
+    }
 }

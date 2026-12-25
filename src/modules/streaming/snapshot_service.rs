@@ -117,7 +117,7 @@ pub(crate) fn grade_jpeg_frame(bytes: &[u8]) -> Option<FrameQuality> {
         pixels[..count * 3].to_vec()
     } else if pixels.len() >= count * 4 {
         let mut out = Vec::with_capacity(count * 3);
-        for chunk in pixels[..count * 4].chunks_exact(4) {
+        for chunk in pixels[..count * 4].as_chunks::<4>().0 {
             out.extend_from_slice(&chunk[..3]);
         }
         out
