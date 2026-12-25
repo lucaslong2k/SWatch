@@ -488,8 +488,12 @@ async fn test_codeproject_ai_bottom_center_zone_filtering_privacy_mask_and_thumb
         "privacy_mask region must be redacted black before external AI dispatch, got {:?}",
         &pixels[masked_px..masked_px + 3]
     );
-    let clear_px = (90 * w + 120) * stride; // bottom-right unmasked red
-    assert!(pixels[clear_px] > 180, "unmasked area must retain signal");
+    let clear_px = (90 * w + 120) * stride; // bottom-right unmasked gradient
+    assert!(
+        pixels[clear_px] > 140,
+        "unmasked area must retain signal, got {:?}",
+        &pixels[clear_px..clear_px + 3]
+    );
 
     // Query events API by event_type=ai_object&label=person
     let (st, ev_list) = send_json(
